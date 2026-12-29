@@ -128,10 +128,11 @@ object CameraCapabilityDiscovery {
             if (physicalIds.isNotEmpty()) {
                 for (pid in physicalIds) {
                     if (!inspectedIds.add("phys:$id:$pid")) continue
-                    val pChars = runCatching { manager.getCameraCharacteristics(pid) }.getOrElse {
-                        notes += "Lensa fisik $pid dibatasi vendor Samsung; memakai fallback zoom logis."
-                        continue
-                    }
+                    val pChars = runCatching { manager.getCameraCharacteristics(pid) }
+                        .onFailure {
+                            notes += "Lensa fisik $pid dibatasi vendor Samsung; memakai fallback zoom logis."
+                        }
+                        .getOrNull() ?: continue
                     val spec = buildLensSpec(
                         logicalId = id,
                         physicalId = pid,
