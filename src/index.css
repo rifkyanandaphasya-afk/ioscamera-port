@@ -259,7 +259,7 @@
 
 @keyframes cam-flash-burst {
   0% {
-    opacity: 0.9;
+    opacity: 0.24;
   }
   100% {
     opacity: 0;
@@ -267,7 +267,7 @@
 }
 
 .animate-flash-burst {
-  animation: cam-flash-burst 220ms ease-out forwards;
+  animation: cam-flash-burst 95ms ease-out forwards;
 }
 
 @keyframes cam-shimmer {

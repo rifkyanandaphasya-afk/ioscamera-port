@@ -64,14 +64,17 @@ export function triggerDownload(item: MediaItem): void {
   a.click();
   document.body.removeChild(a);
 
-  if (item.liveVideoUrl && item.liveVideoBlob) {
-    const ext = item.liveVideoBlob.type.includes('mp4') ? 'mp4' : 'webm';
-    const v = document.createElement('a');
-    v.href = item.liveVideoUrl;
-    v.download = item.name.replace(/^MVIMG_/, 'LIVE_').replace(/\.jpg$/, `.${ext}`);
-    document.body.appendChild(v);
-    v.click();
-    document.body.removeChild(v);
+  if (item.kind === 'live' && item.liveVideoUrl) {
+    const ext = item.liveVideoBlob?.type.includes('mp4') ? 'mp4' : 'webm';
+    const base = item.name.replace(/\.[^.]+$/, '');
+    window.setTimeout(() => {
+      const v = document.createElement('a');
+      v.href = item.liveVideoUrl as string;
+      v.download = `${base}_LIVE.${ext}`;
+      document.body.appendChild(v);
+      v.click();
+      document.body.removeChild(v);
+    }, 250);
   }
 }
 

@@ -2,21 +2,32 @@
  * Port of Tone.kt:
  * Tone ala iPhone: bayangan sedikit terangkat, kontras lembut (S-curve),
  * highlight tidak pecah, warna "vibrant" (warna kulit dilindungi), sedikit hangat.
- * 0 = mati, 1 = iPhone (iOS), 2 = VIVID (GCam), 3 = Cinema (teal & orange + hitam terangkat).
+ * 0 = mati, 1 = iPhone (iOS), 2 = VIVID (GCam), 3 = LOG 2 (Apple Log 2 Restore).
  */
 
 function rawCurve(x: number, lv: number): number {
-  const g = lv === 2 ? 0.88 : lv === 3 ? 0.98 : 0.94;
-  const sc = lv === 2 ? 0.42 : lv === 3 ? 0.26 : 0.30;
+  if (lv === 3) {
+    // Apple Log 2 Restore: lifted matte charcoal shadows + creamy highlight roll-off
+    let y = Math.pow(x, 0.90);
+    const s = y * y * (3 - 2 * y);
+    y += 0.22 * (s - y);
+    // Soft highlight knee starting early (0.72) so direct night flash skin never clips
+    if (y > 0.72) {
+      const t = (y - 0.72) / 0.28;
+      y = 0.72 + 0.28 * (t - 0.26 * t * t);
+    }
+    // Matte charcoal shadow floor (classic Log-to-Rec.709 filmic toe)
+    return 0.055 + 0.945 * y;
+  }
+
+  const g = lv === 2 ? 0.88 : 0.94;
+  const sc = lv === 2 ? 0.42 : 0.30;
   let y = Math.pow(x, g);
   const s = y * y * (3 - 2 * y);
   y += sc * (s - y);
   if (y > 0.85) {
     const t = (y - 0.85) / 0.15;
     y = 0.85 + 0.15 * (t - 0.1 * t * t);
-  }
-  if (lv === 3) {
-    y = 0.04 + 0.96 * y; // hitam terangkat ala film
   }
   return y;
 }
@@ -59,15 +70,19 @@ export function tonePixel(
   const mn = r < g ? (r < b ? r : b) : g < b ? g : b;
   const sat = mx > 1e-4 ? (mx - mn) / mx : 0;
 
+  const isSkin = r >= g && g >= b && sat >= 0.12 && sat <= 0.65;
+
   let boost =
     clampedLv === 2
       ? 0.42 * (1 - sat) + 0.12
       : clampedLv === 3
-        ? -0.06
+        ? isSkin
+          ? 0.02
+          : -0.09 // Restrained filmic color while keeping skin lifelike
         : 0.20 * (1 - sat) + 0.05;
 
   // lindungi warna kulit
-  if (r >= g && g >= b && sat >= 0.12 && sat <= 0.65) {
+  if (clampedLv !== 3 && isSkin) {
     boost *= 0.5;
   }
 
@@ -77,13 +92,13 @@ export function tonePixel(
   b = l + (b - l) * (1 + boost);
 
   if (clampedLv === 3) {
-    // teal & orange: bayangan kehijauan, highlight hangat
+    // Apple Log 2 Restore: cool-neutral charcoal shadows + warm-peach flash midtones/highlights
     const lm = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    const sw = Math.max(0, 0.5 - lm) * 2;
-    const hw = Math.max(0, lm - 0.5) * 2;
-    r += hw * 0.05 - sw * 0.05;
-    g += hw * 0.015 + sw * 0.02;
-    b += sw * 0.06 - hw * 0.05;
+    const sw = Math.max(0, 0.52 - lm) * 1.9;
+    const hw = Math.max(0, lm - 0.45) * 1.6;
+    r += hw * 0.022 - sw * 0.010;
+    g += hw * 0.008 + sw * 0.002;
+    b += sw * 0.016 - hw * 0.014;
   } else if (clampedLv !== 2) {
     r *= 1.012;
     b *= 0.988;
@@ -103,10 +118,11 @@ export function applyToneToImageData(img: ImageData, lv: number): void {
   }
 }
 
-/** Approximation CSS filter for low-latency live preview feedback */
+/** Approximation CSS filter for low-latency live preview feedback & Live Photo clip recording */
 export function getPreviewToneFilter(toneLevel: number, isCinema: boolean): string {
-  if (isCinema) {
-    return 'contrast(1.06) saturate(0.92) sepia(0.08) hue-rotate(-6deg) brightness(1.02)';
+  if (isCinema || toneLevel === 3) {
+    // Apple Log 2 Restore live preview & clip look: lifted matte shadows, soft contrast, natural warm filmic tone
+    return 'contrast(0.95) saturate(0.90) brightness(1.07) sepia(0.05)';
   }
   if (toneLevel === 1) {
     return 'contrast(1.07) saturate(1.12) sepia(0.05) brightness(1.02)';

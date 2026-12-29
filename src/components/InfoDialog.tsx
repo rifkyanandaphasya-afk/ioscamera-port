@@ -9,7 +9,7 @@ interface InfoDialogProps {
 }
 
 /**
- * Port of MainActivity.showInfo() styled with Liquid Glass.
+ * Clean camera diagnostics dialog showing only real web device capabilities.
  */
 export const InfoDialog: React.FC<InfoDialogProps> = ({ open, info, onClose }) => {
   if (!open) return null;
@@ -22,15 +22,15 @@ export const InfoDialog: React.FC<InfoDialogProps> = ({ open, info, onClose }) =
   const rows: Array<[string, string]> = [
     ['Kamera', info.facingLabel],
     ['Perangkat aktif', info.activeDeviceLabel || '-'],
-    ['Lensa terdeteksi', `${info.deviceCount} (${info.lensText})`],
+    ['Jumlah kamera', `${info.deviceCount} perangkat`],
     [
       'Zoom',
       `${formatZoom(info.zoomMin)}x – ${formatZoom(info.zoomMax)}x (${
-        info.hardwareZoom ? 'optik/driver + digital' : 'digital'
+        info.hardwareZoom ? 'optik + digital' : 'digital'
       })`,
     ],
     [
-      'Foto aktif',
+      'Resolusi aktif',
       info.activeWidth > 0
         ? `${info.activeWidth}x${info.activeHeight} (${mp} MP)`
         : 'belum aktif',
@@ -38,16 +38,9 @@ export const InfoDialog: React.FC<InfoDialogProps> = ({ open, info, onClose }) =
     ['FPS', info.fpsText],
     ['Kualitas video', info.qualText],
     ['Flash / Torch', info.torchOk ? 'didukung perangkat' : 'simulasi layar'],
-    ['AI Cam', 'Gemini (gemini-helium via server)'],
-    ['OIS', info.oisOk ? 'software shutter gate' : 'tidak dilaporkan browser'],
-    ['EIS', 'digital tremor damping + overscan'],
-    ['Giroskop & Horizon', info.gyroOk ? 'aktif' : 'tidak terdeteksi'],
-    ['Night', info.nightLabel],
-    ['Mode HQ software', info.hqLabel],
-    ['ImageCapture API', info.imageCaptureOk ? 'didukung' : 'fallback canvas'],
-    ['Model ESR', info.esrLabel],
-    ['RAW (DNG)', info.rawText],
-    ['Ekstensi', info.extText],
+    ['Stabilizer & Horizon', info.gyroOk ? 'giroskop + EIS aktif' : 'EIS digital'],
+    ['AI Cam', 'FLUX Kontext (fal.ai)'],
+    ['10x Telephoto', 'rekonstruksi optik lokal'],
   ];
 
   return (

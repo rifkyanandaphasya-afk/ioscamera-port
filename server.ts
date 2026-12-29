@@ -1,25 +1,63 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function loadLocalEnvFile(filename: string): void {
+  const filePath = path.resolve(__dirname, filename);
+  if (!fs.existsSync(filePath)) return;
+  try {
+    const content = fs.readFileSync(filePath, 'utf8');
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      if (!key || process.env[key]) continue;
+      let val = line.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1).trim();
+      }
+      if (val) {
+        process.env[key] = val;
+      }
+    }
+  } catch {
+    // Ignore unreadable local env files
+  }
+}
+
+function readFalKey(): string {
+  if (!process.env.FAL_KEY?.trim()) {
+    loadLocalEnvFile('.env.local');
+    loadLocalEnvFile('.env');
+  }
+  const raw = process.env.FAL_KEY ?? '';
+  return raw.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
-const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const MAX_BASE64_BYTES = 7 * 1024 * 1024; // ~5MB raw image cap
+const FAL_KONTEXT_URL = 'https://fal.run/fal-ai/flux-pro/kontext';
+const DEFAULT_ENHANCE_PROMPT =
+  'perbaiki kualitas gambar seperti diambil menggunakan kamera dslr';
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_BASE64_BYTES = 8 * 1024 * 1024; // ~6MB raw image input cap
+const MAX_OUTPUT_BYTES = 15 * 1024 * 1024; // 15MB output download cap
+const MAX_PROMPT_LENGTH = 400;
+const REQUEST_TIMEOUT_MS = 60_000;
+
+const ALLOWED_RESULT_HOST_SUFFIXES = ['.fal.media', '.fal.run', '.fal.ai'];
+const ALLOWED_RESULT_EXACT_HOSTS = new Set(['fal.media', 'fal.run', 'fal.ai']);
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -30,26 +68,82 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isAllowedFalImageUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      ALLOWED_RESULT_EXACT_HOSTS.has(host) ||
+      ALLOWED_RESULT_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface FalKontextResponse {
+  images?: Array<{
+    url?: string;
+    content_type?: string;
+    width?: number;
+    height?: number;
+  }>;
+  error?: string;
+  detail?: unknown;
+}
+
+function extractErrorText(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== 'object') return fallback;
+  const obj = payload as Record<string, unknown>;
+  if (typeof obj.error === 'string' && obj.error.trim()) return obj.error.trim();
+  if (typeof obj.detail === 'string' && obj.detail.trim()) return obj.detail.trim();
+  if (Array.isArray(obj.detail) && obj.detail.length > 0) {
+    const first = obj.detail[0] as Record<string, unknown> | undefined;
+    if (first && typeof first.msg === 'string' && first.msg.trim()) {
+      return first.msg.trim();
+    }
+  }
+  return fallback;
+}
+
 async function createApp() {
   const app = express();
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, provider: 'flux-kontext', configured: Boolean(readFalKey()) });
   });
 
   /**
-   * POST /api/ai-cam/analyze
-   * Accepts a base64-encoded camera frame (or captured photo) and returns structured
-   * Indonesian scene detection, recommended shooting settings, color grading adjustments,
-   * composition tip, and caption via Gemini (`gemini-helium`).
+   * POST /api/ai-cam/enhance
+   * Proxies an image + natural-language prompt to FLUX.1 Kontext [pro] on fal.ai,
+   * downloads the enhanced result securely from fal's CDN, and returns a safe data URL.
    */
-  app.post('/api/ai-cam/analyze', async (req, res) => {
-    const ai = getGeminiClient();
-    if (!ai) {
+  app.post('/api/ai-cam/enhance', async (req, res) => {
+    const falKey = readFalKey();
+    if (!falKey) {
       res.status(503).json({
         error:
-          'GEMINI_API_KEY belum dikonfigurasi. Silakan periksa panel Settings > Secrets.',
+          'FAL_KEY belum dikonfigurasi. Tambahkan FAL_KEY di panel Settings > Secrets untuk memakai AI DSLR.',
       });
       return;
     }
@@ -57,7 +151,8 @@ async function createApp() {
     const body = req.body as {
       imageBase64?: unknown;
       mimeType?: unknown;
-      mode?: unknown;
+      prompt?: unknown;
+      guidanceScale?: unknown;
     } | null;
 
     if (!body || typeof body.imageBase64 !== 'string' || body.imageBase64.length === 0) {
@@ -65,16 +160,16 @@ async function createApp() {
       return;
     }
 
-    const rawMime = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : 'image/jpeg';
+    const rawMime =
+      typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : 'image/jpeg';
     if (!ALLOWED_IMAGE_MIMES.has(rawMime)) {
       res.status(400).json({ error: 'Format gambar harus JPEG, PNG, atau WebP.' });
       return;
     }
 
-    // Strip optional data URL prefix
     const base64Data = body.imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '').trim();
     if (!base64Data || base64Data.length > MAX_BASE64_BYTES) {
-      res.status(400).json({ error: 'Ukuran gambar melebihi batas (maks 5 MB).' });
+      res.status(400).json({ error: 'Ukuran gambar melebihi batas (maks 6 MB).' });
       return;
     }
     if (!/^[A-Za-z0-9+/=\s]+$/.test(base64Data)) {
@@ -82,185 +177,139 @@ async function createApp() {
       return;
     }
 
-    const activeMode =
-      typeof body.mode === 'string' && ['VIDEO', 'CINEMA', 'PHOTO', 'PORTRAIT'].includes(body.mode)
-        ? body.mode
-        : 'PHOTO';
+    const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    const prompt = (rawPrompt || DEFAULT_ENHANCE_PROMPT).slice(0, MAX_PROMPT_LENGTH);
+    const guidanceScale = clampNum(body.guidanceScale, 1.5, 6.0, 3.2);
+    const imageDataUri = `data:${rawMime};base64,${base64Data.replace(/\s+/g, '')}`;
 
-    const systemInstruction =
-      'Anda adalah asisten fotografi profesional di dalam aplikasi kamera pintar bernama Kamera. ' +
-      'Analisis foto secara akurat dan berikan saran pengaturan serta parameter color grading yang realistis, halus, dan alami seperti kamera flagship iOS/GCam. ' +
-      'Semua teks (scene, compositionTip, caption, summary) HARUS dalam Bahasa Indonesia yang singkat, natural, dan langsung berguna.';
-
-    const promptText =
-      `Analisis frame kamera ini (mode aktif: ${activeMode}). ` +
-      'Deteksi subjek/adegan utama, kondisi pencahayaan, dan rekomendasikan: ' +
-      'tone (0=standar, 1=iOS hangat natural, 2=VIVID pekat), apakah perlu Night mode, Portrait bokeh, Enhance lokal, ' +
-      'serta parameter koreksi warna halus (exposureAdjust -0.25..0.25, contrastAdjust 0.90..1.20, ' +
-      'saturationAdjust 0.88..1.28, warmthAdjust -0.12..0.12, sharpnessAdjust 0.6..1.6). ' +
-      'Berikan 1 saran komposisi/cahaya singkat (maks 12 kata) dan 1 deskripsi foto singkat (maks 14 kata).';
-
-    const schema = {
-      type: 'object',
-      properties: {
-        scene: {
-          type: 'string',
-          description: 'Kategori adegan singkat dalam Bahasa Indonesia, mis. Potret, Makanan, Pemandangan, Malam, Arsitektur, Produk, Hewan, Dalam Ruangan.',
-        },
-        lighting: {
-          type: 'string',
-          description: 'Kondisi cahaya singkat, mis. Terang, Alami, Redup, Kontras tinggi, Hangat.',
-        },
-        recommendedTone: {
-          type: 'integer',
-          description: '0 untuk standar, 1 untuk iOS hangat natural, 2 untuk VIVID.',
-        },
-        recommendedEnhance: {
-          type: 'boolean',
-          description: 'Apakah perlu kontras lokal dan penajaman detail.',
-        },
-        recommendedNight: {
-          type: 'boolean',
-          description: 'Apakah adegan kurang cahaya sehingga perlu Night mode.',
-        },
-        recommendedPortrait: {
-          type: 'boolean',
-          description: 'Apakah subjek utama cocok dengan efek bokeh Potret.',
-        },
-        exposureAdjust: {
-          type: 'number',
-          description: 'Penyesuaian kecerahan antara -0.25 dan 0.25.',
-        },
-        contrastAdjust: {
-          type: 'number',
-          description: 'Pengali kontras antara 0.90 dan 1.20.',
-        },
-        saturationAdjust: {
-          type: 'number',
-          description: 'Pengali saturasi antara 0.88 dan 1.28.',
-        },
-        warmthAdjust: {
-          type: 'number',
-          description: 'Pergeseran kehangatan warna antara -0.12 (sejuk) dan 0.12 (hangat).',
-        },
-        sharpnessAdjust: {
-          type: 'number',
-          description: 'Kekuatan penajaman detail antara 0.6 dan 1.6.',
-        },
-        compositionTip: {
-          type: 'string',
-          description: 'Satu saran framing atau pencahayaan singkat dalam Bahasa Indonesia.',
-        },
-        caption: {
-          type: 'string',
-          description: 'Deskripsi singkat isi foto dalam Bahasa Indonesia.',
-        },
-      },
-      required: [
-        'scene',
-        'lighting',
-        'recommendedTone',
-        'recommendedEnhance',
-        'recommendedNight',
-        'recommendedPortrait',
-        'exposureAdjust',
-        'contrastAdjust',
-        'saturationAdjust',
-        'warmthAdjust',
-        'sharpnessAdjust',
-        'compositionTip',
-        'caption',
-      ],
-    };
+    // Append a concise fidelity directive so subjects/faces stay authentic while upgrading optics
+    const modelPrompt =
+      `${prompt}. Keep the exact same subject, face, pose, clothing, composition, and text; ` +
+      'only enhance optical sharpness, natural dynamic range, clean low-noise detail, subtle DSLR depth of field, and realistic lens color.';
 
     const maxAttempts = 2;
-    let lastError: unknown = null;
+    let lastError = 'Gagal memproses gambar dengan FLUX Kontext.';
+    let lastStatus = 502;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          system_instruction: systemInstruction,
-          input: [
-            {
-              type: 'image',
-              mime_type: rawMime as 'image/jpeg' | 'image/png' | 'image/webp',
-              data: base64Data,
+        const falRes = await fetchWithTimeout(
+          FAL_KONTEXT_URL,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Key ${falKey}`,
+              'Content-Type': 'application/json',
             },
-            {
-              type: 'text',
-              text: promptText,
-            },
-          ],
-          generation_config: {
-            thinking_level: 'minimal',
+            body: JSON.stringify({
+              prompt: modelPrompt,
+              image_url: imageDataUri,
+              guidance_scale: guidanceScale,
+              output_format: 'jpeg',
+              sync_mode: true,
+            }),
           },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema,
-          },
-          store: false,
-        });
+          REQUEST_TIMEOUT_MS
+        );
 
-        const rawText = interaction.output_text?.trim();
-        if (!rawText) {
-          throw new Error('Respons Gemini kosong.');
+        const falJson = (await falRes.json().catch(() => null)) as FalKontextResponse | null;
+
+        if (!falRes.ok) {
+          const upstreamMsg = extractErrorText(falJson, `HTTP ${falRes.status}`);
+          if (falRes.status === 401 || falRes.status === 403) {
+            res.status(403).json({
+              error:
+                'FAL_KEY tidak valid atau tidak memiliki izin. Periksa panel Settings > Secrets.',
+            });
+            return;
+          }
+          if (falRes.status === 402) {
+            res.status(402).json({
+              error: 'Saldo/kredit fal.ai tidak mencukupi. Isi ulang kredit di dashboard fal.ai.',
+            });
+            return;
+          }
+          if (falRes.status === 429) {
+            lastStatus = 429;
+            lastError = 'Terlalu banyak permintaan ke fal.ai. Tunggu sebentar lalu coba lagi.';
+            if (attempt < maxAttempts) {
+              await sleep(1000 * attempt);
+              continue;
+            }
+            break;
+          }
+          lastStatus = falRes.status >= 500 ? 502 : falRes.status;
+          lastError = upstreamMsg;
+          if (attempt < maxAttempts && falRes.status >= 500) {
+            await sleep(800 * attempt);
+            continue;
+          }
+          break;
         }
 
-        const parsed = JSON.parse(rawText) as Record<string, unknown>;
-        const toneVal = Math.round(clampNum(parsed.recommendedTone, 0, 2, 1)) as 0 | 1 | 2;
+        const firstImage = falJson?.images?.[0];
+        const rawUrl = firstImage?.url;
+        if (!rawUrl || typeof rawUrl !== 'string') {
+          throw new Error('Respons FLUX Kontext tidak memuat gambar hasil.');
+        }
+
+        let outputDataUrl: string;
+        if (rawUrl.startsWith('data:image/')) {
+          // Accept inline image data URLs returned by sync_mode
+          const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(rawUrl);
+          if (!match) {
+            throw new Error('Format data gambar hasil tidak didukung.');
+          }
+          outputDataUrl = `data:${match[1]};base64,${match[2].replace(/\s+/g, '')}`;
+        } else {
+          const safeUrl = isAllowedFalImageUrl(rawUrl);
+          if (!safeUrl) {
+            throw new Error('URL hasil gambar berada di luar domain fal.ai yang diizinkan.');
+          }
+          const imgRes = await fetchWithTimeout(safeUrl.toString(), {}, 30_000);
+          if (!imgRes.ok) {
+            throw new Error(`Gagal mengunduh gambar hasil (HTTP ${imgRes.status}).`);
+          }
+          const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          if (!ALLOWED_IMAGE_MIMES.has(contentType)) {
+            throw new Error('Tipe konten gambar hasil tidak valid.');
+          }
+          const contentLength = Number(imgRes.headers.get('content-length') || '0');
+          if (contentLength > MAX_OUTPUT_BYTES) {
+            throw new Error('Ukuran gambar hasil terlalu besar.');
+          }
+          const buf = Buffer.from(await imgRes.arrayBuffer());
+          if (buf.length === 0 || buf.length > MAX_OUTPUT_BYTES) {
+            throw new Error('Ukuran gambar hasil tidak valid.');
+          }
+          outputDataUrl = `data:${contentType};base64,${buf.toString('base64')}`;
+        }
 
         res.json({
-          scene: typeof parsed.scene === 'string' && parsed.scene.trim() ? parsed.scene.trim().slice(0, 48) : 'Umum',
-          lighting: typeof parsed.lighting === 'string' && parsed.lighting.trim() ? parsed.lighting.trim().slice(0, 48) : 'Alami',
-          recommendedTone: toneVal,
-          recommendedEnhance: Boolean(parsed.recommendedEnhance),
-          recommendedNight: Boolean(parsed.recommendedNight),
-          recommendedPortrait: Boolean(parsed.recommendedPortrait),
-          exposureAdjust: clampNum(parsed.exposureAdjust, -0.25, 0.25, 0),
-          contrastAdjust: clampNum(parsed.contrastAdjust, 0.9, 1.2, 1.04),
-          saturationAdjust: clampNum(parsed.saturationAdjust, 0.88, 1.28, 1.06),
-          warmthAdjust: clampNum(parsed.warmthAdjust, -0.12, 0.12, 0.02),
-          sharpnessAdjust: clampNum(parsed.sharpnessAdjust, 0.6, 1.6, 1.0),
-          compositionTip:
-            typeof parsed.compositionTip === 'string' && parsed.compositionTip.trim()
-              ? parsed.compositionTip.trim().slice(0, 140)
-              : 'Pastikan subjek berada di sepertiga frame dan cahaya merata.',
-          caption:
-            typeof parsed.caption === 'string' && parsed.caption.trim()
-              ? parsed.caption.trim().slice(0, 160)
-              : '',
+          dataUrl: outputDataUrl,
+          width: typeof firstImage?.width === 'number' ? firstImage.width : 0,
+          height: typeof firstImage?.height === 'number' ? firstImage.height : 0,
+          prompt,
+          model: 'fal-ai/flux-pro/kontext',
         });
         return;
       } catch (err) {
-        lastError = err;
         const msg = err instanceof Error ? err.message : String(err);
-        const isTransient = /503|500|429|timeout|fetch failed|ECONNRESET/i.test(msg);
-        if (attempt < maxAttempts && isTransient) {
-          await sleep(600 * attempt);
+        const isAbort = /abort/i.test(msg);
+        lastStatus = isAbort ? 504 : 502;
+        lastError = isAbort
+          ? 'Permintaan ke FLUX Kontext melebihi batas waktu. Coba lagi.'
+          : msg;
+        if (attempt < maxAttempts && !isAbort && /fetch failed|ECONNRESET|timeout/i.test(msg)) {
+          await sleep(800 * attempt);
           continue;
         }
         break;
       }
     }
 
-    const errMsg = lastError instanceof Error ? lastError.message : 'Gagal menganalisis dengan Gemini.';
-    let status = 502;
-    let clientMessage = errMsg;
-
-    if (/PERMISSION_DENIED|API_KEY_INVALID|401|403/i.test(errMsg)) {
-      status = 403;
-      clientMessage =
-        'Kunci API Gemini tidak valid atau belum aktif. Periksa panel Settings > Secrets.';
-    } else if (/RESOURCE_EXHAUSTED|429|quota/i.test(errMsg)) {
-      status = 429;
-      clientMessage =
-        'Kuota Gemini sementara habis. Tunggu sebentar atau periksa API key di Settings > Secrets.';
-    }
-
-    console.error('[ai-cam/analyze]', errMsg);
-    res.status(status).json({ error: clientMessage });
+    console.error('[ai-cam/enhance]', lastError);
+    res.status(lastStatus).json({ error: lastError });
   });
 
   if (isProd) {

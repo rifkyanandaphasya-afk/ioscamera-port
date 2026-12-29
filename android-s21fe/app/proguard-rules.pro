@@ -1,0 +1,2 @@
+-keep class com.kameralabs.s21fe.** { *; }
+-dontwarn androidx.camera.extensions.**

@@ -277,3 +277,34 @@ export function applyAiAdjustments(
     data[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
   }
 }
+
+/**
+ * Adds fine, organic luminance film grain weighted to shadows & midtones
+ * to match the matte night-flash Apple Log 2 Restore aesthetic.
+ */
+export function applyLog2Grain(img: ImageData, amount = 6.5): void {
+  const data = img.data;
+  let seed = 0x51a7c3d9;
+  const nextRand = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5;
+  };
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const l = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    // Stronger grain in matte night shadows & lower mids, gentle in bright flash highlights
+    const weight = 0.35 + 0.65 * Math.max(0, 1 - l * 0.85);
+    const n = nextRand() * amount * 2 * weight;
+    const nr = r + n;
+    const ng = g + n;
+    const nb = b + n;
+    data[i] = nr < 0 ? 0 : nr > 255 ? 255 : nr;
+    data[i + 1] = ng < 0 ? 0 : ng > 255 ? 255 : ng;
+    data[i + 2] = nb < 0 ? 0 : nb > 255 ? 255 : nb;
+  }
+}

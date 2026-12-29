@@ -1,0 +1,3 @@
+# Salin ke local.properties (jangan commit ke Git) dan isi URL server web yang sudah di-deploy
+# Contoh: AI_ENHANCE_BACKEND_URL=https://namaprojek.run.app
+AI_ENHANCE_BACKEND_URL=

@@ -1,14 +1,10 @@
-export type CameraMode = 'VIDEO' | 'CINEMA' | 'PHOTO' | 'PORTRAIT';
+export type CameraMode = 'VIDEO' | 'PHOTO' | 'PORTRAIT';
 
 export type FlashMode = 'OFF' | 'AUTO' | 'ON';
 
 export type RatioOption = '4:3' | '16:9' | '1:1';
 
-export type ToneLevel = 0 | 1 | 2; // 0 = off/standar, 1 = iOS, 2 = VIVID
-
-export type StabLevel = 0 | 1 | 2 | 3; // 0 = off, 1 = O+E, 2 = OIS, 3 = EIS
-
-export type EsrLevel = 0 | 1 | 2; // 0 = off, 1 = ESR-C (cepat), 2 = ESR-T (tinggi)
+export type ToneLevel = 0 | 1 | 2 | 3; // 0 = standar, 1 = iOS, 2 = VIVID, 3 = LOG 2 (Apple Log 2 Restore)
 
 export type LensFacing = 'environment' | 'user';
 
@@ -32,7 +28,6 @@ export const RATIOS: RatioOption[] = ['4:3', '16:9', '1:1'];
 
 export interface CameraInfoData {
   facingLabel: string;
-  lensText: string;
   deviceCount: number;
   activeDeviceLabel: string;
   zoomMin: number;
@@ -41,43 +36,26 @@ export interface CameraInfoData {
   activeWidth: number;
   activeHeight: number;
   fpsText: string;
-  maxFps: number;
   qualText: string;
   torchOk: boolean;
-  oisOk: boolean;
-  eisOk: boolean;
   gyroOk: boolean;
-  nightLabel: string;
-  hqLabel: string;
-  esrLabel: string;
-  rawText: string;
-  extText: string;
-  imageCaptureOk: boolean;
 }
 
-export interface AiSceneAnalysis {
-  scene: string;
-  lighting: string;
-  recommendedTone: ToneLevel;
-  recommendedEnhance: boolean;
-  recommendedNight: boolean;
-  recommendedPortrait: boolean;
-  exposureAdjust: number;
-  contrastAdjust: number;
-  saturationAdjust: number;
-  warmthAdjust: number;
-  sharpnessAdjust: number;
-  compositionTip: string;
-  caption: string;
+export interface AiEnhanceResult {
+  dataUrl: string;
+  width: number;
+  height: number;
+  prompt: string;
+  model: string;
 }
 
 export interface MediaItem {
   id: string;
   kind: 'photo' | 'video' | 'live';
   url: string;
-  liveVideoUrl?: string;
   blob: Blob;
   liveVideoBlob?: Blob;
+  liveVideoUrl?: string;
   thumbUrl: string;
   name: string;
   mime: string;
@@ -85,7 +63,10 @@ export interface MediaItem {
   height: number;
   createdAt: number;
   meta: string;
-  aiAnalysis?: AiSceneAnalysis;
+  aiEnhanced?: boolean;
+  aiPrompt?: string;
+  originalUrl?: string;
+  telephotoEnhanced?: boolean;
 }
 
 export interface LensEntry {
