@@ -1,0 +1,5 @@
+{
+  "name": "Kamera",
+  "description": "Aplikasi kamera bergaya iOS dengan mode Foto, Potret, Video, Cinema, HDR+ multi-frame, Night mode, Tone grading, AI Enhance, Live Photo, dan upscaling ESR.",
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
