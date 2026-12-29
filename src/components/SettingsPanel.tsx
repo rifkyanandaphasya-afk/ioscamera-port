@@ -29,7 +29,7 @@ interface SettingsPanelProps {
   onSelectLens?: (lens: LensEntry) => void;
 }
 
-const TONE_LABELS = ['TONE', 'iOS', 'VIVID', 'LOG 2'] as const;
+const TONE_LABELS = ['TONE', 'iOS', 'VIVID', 'Apple 2 Log'] as const;
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   visible,
@@ -85,7 +85,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       </div>
       <div className="grid grid-cols-3 gap-2">
         <button type="button" className={chipClass(aiOn)} onClick={onToggleAi}>
-          AI CAM
+          IMPROVE
         </button>
         <button
           type="button"

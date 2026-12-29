@@ -49,7 +49,8 @@ enum class GridMode(val labelId: String) {
 enum class LutPreset(val label: String, val descriptionId: String) {
     NORMAL("Normal", "Tampilan standar kamera"),
     NATURAL("Natural", "Kontras lembut & kulit realistis"),
-    FLAT_LOG("Flat/LOG", "Simulasi pratinjau datar (non-destruktif)")
+    FLAT_LOG("Flat/LOG", "Simulasi pratinjau datar (non-destruktif)"),
+    APPLE_LOG_2("Apple 2 Log", "Kurva Apple Log 2 dengan shadow matte & highlight lembut")
 }
 
 enum class CaptureFormat(val label: String) {
@@ -147,8 +148,8 @@ data class CameraHudUiState(
     val showInspectorSheet: Boolean = false,
     val statusToast: String? = null,
     val previewSize: Size = Size(1440, 1080),
-    val aiDslrPrompt: String = LocalDslrEnhancer.DEFAULT_PROMPT,
-    val aiDslrProcessing: Boolean = false,
+    val improveProfile: ImproveProfile = ImproveProfile.BALANCED,
+    val isImprovingImage: Boolean = false,
     val availableFilms: List<FilmPreset> = emptyList(),
     val selectedFilmId: String? = null,
     val availableFrames: List<FrameTemplate> = emptyList(),
@@ -394,9 +395,13 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
             val next = vals[(vals.indexOf(state.lutPreset) + 1) % vals.size]
             state.copy(
                 lutPreset = next,
-                showLutTooltip = next == LutPreset.FLAT_LOG
+                showLutTooltip = next == LutPreset.FLAT_LOG || next == LutPreset.APPLE_LOG_2
             )
         }
+    }
+
+    fun updatePreviewSize(size: Size) {
+        _uiState.update { if (it.previewSize == size) it else it.copy(previewSize = size) }
     }
 
     fun setTargetZoom(
@@ -568,25 +573,25 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(statusToast = message) }
     }
 
-    fun updateAiDslrPrompt(prompt: String) {
-        _uiState.update { it.copy(aiDslrPrompt = prompt.take(400)) }
+    fun selectImproveProfile(profile: ImproveProfile) {
+        _uiState.update { it.copy(improveProfile = profile) }
     }
 
-    fun enhanceLastCaptureWithAi() {
+    fun improveLastCapture() {
         val snapshot = _uiState.value
         val sourceUri = snapshot.lastCaptureUri
         if (sourceUri == null) {
-            showToast("Ambil foto dulu sebelum memproses DSLR lokal")
+            showToast("Ambil foto dulu untuk Improve Gambar")
             return
         }
-        if (snapshot.aiDslrProcessing) return
+        if (snapshot.isImprovingImage) return
 
-        _uiState.update { it.copy(aiDslrProcessing = true, statusToast = "Memproses DSLR lokal...") }
+        _uiState.update { it.copy(isImprovingImage = true, statusToast = "Memproses Improve Gambar...") }
         viewModelScope.launch {
             val result = LocalDslrEnhancer.enhanceSavedPhoto(
                 context = getApplication(),
                 sourceUri = sourceUri,
-                prompt = snapshot.aiDslrPrompt
+                preset = snapshot.improveProfile
             )
             result.onSuccess { enhanced ->
                 val sizeKb = (enhanced.fileSizeBytes / 1024).coerceAtLeast(1)
@@ -600,7 +605,7 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
                         prevExif.resolution
                     },
                     fileSizeText = "$sizeKb KB",
-                    format = "DSLR Lokal (Gratis)"
+                    format = "Improve Gambar (${enhanced.profileLabel})"
                 ) ?: ExifInspectorData(
                     uri = enhanced.savedUri,
                     fileName = enhanced.fileName,
@@ -610,21 +615,21 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
                     shutterSpeed = "-",
                     aperture = "-",
                     fileSizeText = "$sizeKb KB",
-                    format = "DSLR Lokal (Gratis)"
+                    format = "Improve Gambar (${enhanced.profileLabel})"
                 )
                 _uiState.update {
                     it.copy(
-                        aiDslrProcessing = false,
+                        isImprovingImage = false,
                         lastCaptureUri = enhanced.savedUri,
                         lastCaptureExif = updatedExif,
-                        statusToast = "Foto DSLR lokal tersimpan ke DCIM/KameraPro"
+                        statusToast = "Hasil Improve Gambar tersimpan ke DCIM/KameraPro"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
-                        aiDslrProcessing = false,
-                        statusToast = err.message ?: "Gagal memproses DSLR lokal"
+                        isImprovingImage = false,
+                        statusToast = err.message ?: "Gagal memproses Improve Gambar"
                     )
                 }
             }

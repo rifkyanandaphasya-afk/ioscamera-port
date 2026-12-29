@@ -39,7 +39,7 @@ export const InfoDialog: React.FC<InfoDialogProps> = ({ open, info, onClose }) =
     ['Kualitas video', info.qualText],
     ['Flash / Torch', info.torchOk ? 'didukung perangkat' : 'simulasi layar'],
     ['Stabilizer & Horizon', info.gyroOk ? 'giroskop + EIS aktif' : 'EIS digital'],
-    ['AI Cam', 'DSLR Lokal (Gratis · Offline)'],
+    ['Improve Gambar', 'Pemrosesan Lokal (Gratis · Offline)'],
     ['10x Telephoto', 'rekonstruksi optik lokal'],
   ];
 

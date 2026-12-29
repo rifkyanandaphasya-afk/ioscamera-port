@@ -20,8 +20,16 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
+enum class ImproveProfile(val label: String, val subtitle: String) {
+    BALANCED("Seimbang", "Shadow lebih bersih, warna & detail natural"),
+    LOW_LIGHT("Minim Cahaya", "Redam noise malam & angkat area gelap"),
+    CRISP("Tajam & Jernih", "Mikro-kontras & ketajaman optik lebih tegas"),
+    FILMIC("Filmis", "Shadow matte lembut & gradasi analog"),
+    MONO("Monokrom", "Hitam-putih kontras tinggi klasik")
+}
+
 /**
- * Result returned after running the free on-device DSLR optics enhancer.
+ * Result returned after running the free on-device image enhancer.
  */
 data class LocalDslrResult(
     val savedUri: Uri,
@@ -29,7 +37,7 @@ data class LocalDslrResult(
     val width: Int,
     val height: Int,
     val fileSizeBytes: Int,
-    val prompt: String
+    val profileLabel: String
 )
 
 private data class LocalGradeProfile(
@@ -45,62 +53,80 @@ private data class LocalGradeProfile(
 )
 
 /**
- * 100% free, offline, on-device DSLR optics enhancer.
- * No API keys, no server backend, and no internet connection required.
+ * 100% free, offline, on-device image enhancer.
+ * No AI gimmicks, no API keys, no server backend, and no internet connection required.
  */
 object LocalDslrEnhancer {
 
-    const val DEFAULT_PROMPT = "perbaiki kualitas gambar seperti diambil menggunakan kamera dslr"
     private const val MAX_PROCESS_SIDE = 1920
 
-    private fun resolveProfile(prompt: String): LocalGradeProfile {
-        val p = prompt.lowercase(Locale.ROOT)
-        val isNight = Regex("malam|night|gelap|low\\s*light|redup").containsMatchIn(p)
-        val isWarm = Regex("hangat|warm|golden|senja|sunset|kuning").containsMatchIn(p)
-        val isCool = Regex("sejuk|cool|dingin|biru|blue").containsMatchIn(p)
-        val isMono = Regex("hitam\\s*putih|black\\s*and\\s*white|\\bbw\\b|monokrom|mono").containsMatchIn(p)
-        val isFilm = Regex("film|log|cinematic|sinematik|analog|vintage").containsMatchIn(p)
-        val isPunchy = Regex("vivid|cerah|pekat|tajam|sharp|jernih|hd|4k").containsMatchIn(p)
-
-        return LocalGradeProfile(
-            shadowLift = if (isNight) 0.24f else 0.14f,
-            highlightRecover = if (isNight) 0.12f else 0.10f,
-            contrast = when {
-                isMono -> 1.22f
-                isFilm -> 1.06f
-                isPunchy -> 1.15f
-                else -> 1.12f
-            },
-            saturation = when {
-                isMono -> 0f
-                isFilm -> 0.94f
-                isPunchy -> 1.18f
-                else -> 1.08f
-            },
-            warmth = when {
-                isWarm -> 0.08f
-                isCool -> -0.07f
-                else -> 0.02f
-            },
-            sharpen = when {
-                isPunchy -> 0.65f
-                isNight -> 0.35f
-                else -> 0.48f
-            },
-            denoise = if (isNight) 0.62f else 0.32f,
-            blackFloor = if (isFilm) 10f else 0f,
-            mono = isMono
-        )
+    private fun resolveProfile(preset: ImproveProfile): LocalGradeProfile {
+        return when (preset) {
+            ImproveProfile.BALANCED -> LocalGradeProfile(
+                shadowLift = 0.14f,
+                highlightRecover = 0.10f,
+                contrast = 1.10f,
+                saturation = 1.06f,
+                warmth = 0.015f,
+                sharpen = 0.45f,
+                denoise = 0.30f,
+                blackFloor = 0f,
+                mono = false
+            )
+            ImproveProfile.LOW_LIGHT -> LocalGradeProfile(
+                shadowLift = 0.24f,
+                highlightRecover = 0.12f,
+                contrast = 1.08f,
+                saturation = 1.03f,
+                warmth = 0.02f,
+                sharpen = 0.34f,
+                denoise = 0.62f,
+                blackFloor = 0f,
+                mono = false
+            )
+            ImproveProfile.CRISP -> LocalGradeProfile(
+                shadowLift = 0.12f,
+                highlightRecover = 0.10f,
+                contrast = 1.15f,
+                saturation = 1.14f,
+                warmth = 0.01f,
+                sharpen = 0.65f,
+                denoise = 0.26f,
+                blackFloor = 0f,
+                mono = false
+            )
+            ImproveProfile.FILMIC -> LocalGradeProfile(
+                shadowLift = 0.12f,
+                highlightRecover = 0.12f,
+                contrast = 1.05f,
+                saturation = 0.92f,
+                warmth = 0.03f,
+                sharpen = 0.38f,
+                denoise = 0.30f,
+                blackFloor = 10f,
+                mono = false
+            )
+            ImproveProfile.MONO -> LocalGradeProfile(
+                shadowLift = 0.14f,
+                highlightRecover = 0.10f,
+                contrast = 1.22f,
+                saturation = 0f,
+                warmth = 0f,
+                sharpen = 0.50f,
+                denoise = 0.35f,
+                blackFloor = 4f,
+                mono = true
+            )
+        }
     }
 
     suspend fun enhanceSavedPhoto(
         context: Context,
         sourceUri: Uri,
-        prompt: String = DEFAULT_PROMPT
+        preset: ImproveProfile = ImproveProfile.BALANCED
     ): Result<LocalDslrResult> = withContext(Dispatchers.Default) {
         runCatching {
-            val cleanPrompt = prompt.trim().ifEmpty { DEFAULT_PROMPT }.take(400)
-            val profile = resolveProfile(cleanPrompt)
+            val profile = resolveProfile(preset)
 
             val bitmap = loadScaledBitmap(context, sourceUri)
             val enhanced = try {
@@ -109,20 +135,16 @@ object LocalDslrEnhancer {
                 bitmap.recycle()
             }
 
-            val bytes = try {
-                ByteArrayOutputStream().use { out ->
-                    enhanced.compress(Bitmap.CompressFormat.JPEG, 94, out)
-                    out.toByteArray()
-                }
-            } finally {
-                // Keep dimensions before recycling
+            val bytes = ByteArrayOutputStream().use { out ->
+                enhanced.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                out.toByteArray()
             }
             val outW = enhanced.width
             val outH = enhanced.height
             enhanced.recycle()
 
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val fileName = "IMG_DSLR_$stamp.jpg"
+            val fileName = "IMG_IMP_$stamp.jpg"
             val savedUri = saveToMediaStore(context, bytes, fileName)
 
             LocalDslrResult(
@@ -131,7 +153,7 @@ object LocalDslrEnhancer {
                 width = outW,
                 height = outH,
                 fileSizeBytes = bytes.size,
-                prompt = cleanPrompt
+                profileLabel = preset.label
             )
         }
     }
@@ -317,7 +339,7 @@ object LocalDslrEnhancer {
             ?: throw IllegalStateException("Gagal membuat entri MediaStore.")
         try {
             resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                ?: throw IllegalStateException("Gagal menulis foto hasil DSLR lokal.")
+                ?: throw IllegalStateException("Gagal menulis hasil Improve Gambar.")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)

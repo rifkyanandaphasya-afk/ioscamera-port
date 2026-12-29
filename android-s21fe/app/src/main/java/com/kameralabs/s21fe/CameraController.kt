@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.*
 import android.hardware.camera2.params.MeteringRectangle
@@ -30,8 +32,10 @@ import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -200,13 +204,19 @@ class CameraController(
     ) {
         val textureView = previewTextureView ?: return
         val surfaceTexture = textureView.surfaceTexture ?: return
+        val streamMap = activeCharacteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val previewChoices = streamMap?.getOutputSizes(SurfaceTexture::class.java)?.toList()
+            ?.takeIf { it.isNotEmpty() }
+            ?: lens.jpegSizes.ifEmpty { listOf(Size(1920, 1080)) }
         val previewSize = chooseOptimalSize(
-            lens.jpegSizes.ifEmpty { listOf(Size(1920, 1080)) },
+            previewChoices,
             textureView.width.coerceAtLeast(1080),
             textureView.height.coerceAtLeast(1440),
             viewModel.uiState.value.aspectRatio
         )
         surfaceTexture.setDefaultBufferSize(previewSize.width, previewSize.height)
+        viewModel.updatePreviewSize(previewSize)
+        textureView.post { configurePreviewTransform(textureView, previewSize) }
         val previewSurface = Surface(surfaceTexture)
 
         val outputConfigs = mutableListOf<OutputConfiguration>()
@@ -1198,6 +1208,9 @@ class CameraController(
         val textureView = previewTextureView ?: return
         val surfaceTexture = textureView.surfaceTexture ?: return
         val size = lens.videoSizes.firstOrNull { it.width <= 1920 } ?: Size(1920, 1080)
+        surfaceTexture.setDefaultBufferSize(size.width, size.height)
+        viewModel.updatePreviewSize(size)
+        textureView.post { configurePreviewTransform(textureView, size) }
 
         val outFile = File(context.cacheDir, "VID_${System.currentTimeMillis()}.mp4")
         videoOutputFile = outFile
@@ -1302,19 +1315,76 @@ class CameraController(
         openCamera(activeLens)
     }
 
+    fun configurePreviewTransform(
+        textureView: TextureView? = previewTextureView,
+        bufferSize: Size = viewModel.uiState.value.previewSize
+    ) {
+        val tv = textureView ?: return
+        val viewW = tv.width.toFloat()
+        val viewH = tv.height.toFloat()
+        if (viewW <= 0f || viewH <= 0f || bufferSize.width <= 0 || bufferSize.height <= 0) return
+
+        val rotation = tv.display?.rotation ?: Surface.ROTATION_0
+        val matrix = Matrix()
+        val centerX = viewW / 2f
+        val centerY = viewH / 2f
+
+        val isLandscapeDisplay = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+        val contentW = if (isLandscapeDisplay) {
+            max(bufferSize.width, bufferSize.height).toFloat()
+        } else {
+            min(bufferSize.width, bufferSize.height).toFloat()
+        }
+        val contentH = if (isLandscapeDisplay) {
+            min(bufferSize.width, bufferSize.height).toFloat()
+        } else {
+            max(bufferSize.width, bufferSize.height).toFloat()
+        }
+
+        if (isLandscapeDisplay) {
+            val viewRect = RectF(0f, 0f, viewW, viewH)
+            val bufferRect = RectF(0f, 0f, contentH, contentW)
+            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+            val scale = max(viewH / contentH, viewW / contentW)
+            matrix.postScale(scale, scale, centerX, centerY)
+            matrix.postRotate((90 * (rotation - 2)).toFloat(), centerX, centerY)
+        } else {
+            val viewAspect = viewW / viewH
+            val contentAspect = contentW / contentH
+            val scaleX: Float
+            val scaleY: Float
+            if (contentAspect > viewAspect) {
+                scaleX = contentAspect / viewAspect
+                scaleY = 1f
+            } else {
+                scaleX = 1f
+                scaleY = viewAspect / contentAspect
+            }
+            matrix.setScale(scaleX, scaleY, centerX, centerY)
+        }
+        tv.setTransform(matrix)
+    }
+
     private fun chooseOptimalSize(
         choices: List<Size>,
         targetW: Int,
         targetH: Int,
         aspect: AspectRatioOption
     ): Size {
-        val wantedRatio = aspect.ratio ?: (targetH.toFloat() / max(1, targetW))
-        return choices
-            .filter { it.width <= 1920 && it.height <= 1440 }
-            .minByOrNull { s ->
-                val r = s.width.toFloat() / max(1, s.height)
-                kotlin.math.abs(r - wantedRatio)
-            } ?: choices.firstOrNull() ?: Size(1440, 1080)
+        val wantedRatio = aspect.ratio ?: (max(targetW, targetH).toFloat() / max(1, min(targetW, targetH)))
+        val bounded = choices
+            .filter { it.width <= 1920 && it.height <= 1920 && it.width >= 480 && it.height >= 480 }
+            .ifEmpty { choices.filter { it.width <= 1920 && it.height <= 1920 } }
+            .ifEmpty { choices }
+        val minDiff = bounded.minOfOrNull { s ->
+            abs((s.width.toFloat() / max(1, s.height)) - wantedRatio)
+        } ?: 0f
+        return bounded
+            .filter { abs((it.width.toFloat() / max(1, it.height)) - wantedRatio) <= minDiff + 0.02f }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: bounded.firstOrNull()
+            ?: Size(1440, 1080)
     }
 
     fun closeCamera() {

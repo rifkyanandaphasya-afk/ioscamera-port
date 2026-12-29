@@ -37,6 +37,7 @@ import { mergeFrames } from '../lib/stacker';
 import { enhanceTelephoto10x } from '../lib/telephotoEnhance';
 import {
   DEFAULT_AI_ENHANCE_PROMPT,
+  IMPROVE_PRESETS,
   dataUrlToBlob,
   enhanceImageWithAi,
 } from '../lib/aiCam';
@@ -62,7 +63,7 @@ const MODE_LABELS: Record<CameraMode, string> = {
   PORTRAIT: 'POTRET',
 };
 const TIMER_STEPS = [0, 3, 10] as const;
-const TONE_NAMES = ['Standar', 'iOS', 'VIVID', 'LOG 2'] as const;
+const TONE_NAMES = ['Standar', 'iOS', 'VIVID', 'Apple 2 Log'] as const;
 
 type ExtendedTrackCapabilities = MediaTrackCapabilities & {
   zoom?: { min: number; max: number; step?: number };
@@ -831,13 +832,13 @@ export const CameraApp: React.FC = () => {
         telephotoEnhanced = true;
       }
 
-      // Optional FLUX Kontext AI DSLR enhancement (keeps original if API fails)
+      // Optional local Improve Gambar enhancement
       if (aiOn) {
-        const promptToUse = aiPromptRef.current.trim() || DEFAULT_AI_ENHANCE_PROMPT;
-        setBusyLabel('AI DSLR...');
+        const presetToUse = aiPromptRef.current.trim() || DEFAULT_AI_ENHANCE_PROMPT;
+        setBusyLabel('Improve Gambar...');
         setAiError(null);
         try {
-          const result = await enhanceImageWithAi(workCanvas, promptToUse);
+          const result = await enhanceImageWithAi(workCanvas, presetToUse);
           const aiImg = new Image();
           aiImg.src = result.dataUrl;
           await aiImg.decode();
@@ -847,9 +848,9 @@ export const CameraApp: React.FC = () => {
           aiEnhanced = true;
           usedAiPrompt = result.prompt;
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Gagal memproses AI DSLR';
+          const msg = err instanceof Error ? err.message : 'Gagal memproses Improve Gambar';
           setAiError(msg);
-          showToast('AI DSLR gagal, foto asli tetap tersimpan', 2400);
+          showToast('Improve Gambar gagal, foto asli tetap tersimpan', 2400);
         }
       }
 
@@ -872,7 +873,7 @@ export const CameraApp: React.FC = () => {
         liveVideoUrl ? 'Live 3s' : null,
         isNight ? 'Night' : isHdr ? 'HDR+' : null,
         telephotoEnhanced ? '10x Tele' : null,
-        aiEnhanced ? 'AI DSLR' : null,
+        aiEnhanced ? 'Improve Gambar' : null,
         effTone > 0 ? TONE_NAMES[effTone] : null,
         `${formatZoom(zShot)}x`,
       ].filter(Boolean);
@@ -905,7 +906,7 @@ export const CameraApp: React.FC = () => {
         liveVideoUrl
           ? 'Live Photo (3s) tersimpan'
           : aiEnhanced
-            ? 'Foto AI DSLR tersimpan'
+            ? 'Hasil Improve Gambar tersimpan'
             : telephotoEnhanced
               ? 'Foto 10x Telephoto tersimpan'
               : 'Foto tersimpan',
@@ -1167,26 +1168,26 @@ export const CameraApp: React.FC = () => {
         url: aiUrl,
         blob: aiBlob,
         thumbUrl,
-        name: `IMG_DSLR_${makeStamp()}.jpg`,
+        name: `IMG_IMP_${makeStamp()}.jpg`,
         mime: aiBlob.type || 'image/jpeg',
         width: thumbCanvas.width,
         height: thumbCanvas.height,
         createdAt: Date.now(),
-        meta: 'AI DSLR · Lokal',
+        meta: `Improve Gambar · ${result.prompt}`,
         aiEnhanced: true,
         aiPrompt: result.prompt,
         originalUrl: origUrl,
       });
       setGalleryOpen(true);
-      showToast('Foto AI DSLR selesai', 1800);
+      showToast('Hasil Improve Gambar tersimpan', 1800);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Gagal memproses AI DSLR');
+      setAiError(err instanceof Error ? err.message : 'Gagal memproses Improve Gambar');
     } finally {
       setAiScanning(false);
     }
   }, [addMediaItem, aiScanning, captureFrameCanvas, streamReady, showToast]);
 
-  // Gallery actions: AI DSLR Enhance, Import Photo, 10x Telephoto Enhance, Delete
+  // Gallery actions: Improve Gambar, Import Photo, 10x Telephoto Enhance, Delete
   const handleEnhanceAiMediaItem = useCallback(
     async (item: MediaItem, prompt: string) => {
       try {
@@ -1229,13 +1230,13 @@ export const CameraApp: React.FC = () => {
               originalUrl: origUrl,
               aiEnhanced: true,
               aiPrompt: result.prompt,
-              meta: it.meta.includes('AI DSLR') ? it.meta : `${it.meta} · AI DSLR`,
+              meta: it.meta.includes('Improve Gambar') ? it.meta : `${it.meta} · Improve Gambar`,
             };
           })
         );
-        showToast('Peningkatan AI DSLR selesai', 1800);
+        showToast('Improve Gambar selesai', 1800);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Gagal memproses AI DSLR', 2400);
+        showToast(err instanceof Error ? err.message : 'Gagal memproses Improve Gambar', 2400);
       }
     },
     [showToast]
@@ -1662,7 +1663,7 @@ export const CameraApp: React.FC = () => {
         </div>
       </main>
 
-      {/* Free offline local DSLR enhancer floating HUD */}
+      {/* Free offline local Improve Gambar floating HUD */}
       {aiOn && !recording && (
         <div
           className="cam-panel animate-panel-in fixed left-3 right-3 top-[74px] z-30 mx-auto max-w-[420px] px-3.5 py-2.5"
@@ -1672,7 +1673,7 @@ export const CameraApp: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#FFD60A]">
               <Sparkles className="h-4 w-4" />
-              <span>AI CAM · DSLR Lokal</span>
+              <span>Improve Gambar · Lokal</span>
             </div>
             <button
               type="button"
@@ -1681,19 +1682,24 @@ export const CameraApp: React.FC = () => {
               className="cam-chip cam-chip-active h-7 px-2.5 text-[11px] font-bold text-[#FFD60A] cursor-pointer disabled:opacity-50 flex items-center gap-1"
             >
               {aiScanning && <Loader2 className="h-3 w-3 animate-spin" />}
-              <span>{aiScanning ? 'Memproses...' : 'Proses DSLR'}</span>
+              <span>{aiScanning ? 'Memproses...' : 'Improve Gambar'}</span>
             </button>
           </div>
 
-          <input
-            type="text"
-            value={aiPrompt}
-            onChange={(e) => setAiPrompt(e.target.value)}
-            placeholder={DEFAULT_AI_ENHANCE_PROMPT}
-            maxLength={400}
-            aria-label="Prompt AI DSLR"
-            className="mt-2 w-full rounded-xl border border-white/15 bg-black/45 px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/40 focus:border-[#FFD60A]/60 focus:outline-none"
-          />
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {IMPROVE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setAiPrompt(preset.label)}
+                className={`cam-chip h-7 px-2.5 text-[11px] font-semibold cursor-pointer ${
+                  aiPrompt === preset.label ? 'cam-chip-active text-[#FFD60A]' : 'text-white/80'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
 
           {aiError && <p className="mt-1.5 text-[11px] text-[#FF3B30]">{aiError}</p>}
         </div>
@@ -1725,7 +1731,7 @@ export const CameraApp: React.FC = () => {
             setAiError(null);
             if (next) {
               setPanelOpen(false);
-              showToast('AI DSLR aktif — jepret atau ketuk Proses DSLR', 1800);
+              showToast('Improve Gambar aktif — jepret atau ketuk Improve Gambar', 1800);
             }
             return next;
           });

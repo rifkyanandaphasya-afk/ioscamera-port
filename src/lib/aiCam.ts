@@ -1,7 +1,14 @@
 import { AiEnhanceResult } from '../types/camera';
 
-export const DEFAULT_AI_ENHANCE_PROMPT =
-  'perbaiki kualitas gambar seperti diambil menggunakan kamera dslr';
+export const IMPROVE_PRESETS = [
+  { id: 'Seimbang', label: 'Seimbang', desc: 'Shadow lebih bersih, warna & detail natural' },
+  { id: 'Minim Cahaya', label: 'Minim Cahaya', desc: 'Redam noise malam & angkat area gelap' },
+  { id: 'Tajam & Jernih', label: 'Tajam & Jernih', desc: 'Mikro-kontras & ketajaman optik lebih tegas' },
+  { id: 'Filmis', label: 'Filmis', desc: 'Shadow matte lembut & gradasi analog' },
+  { id: 'Monokrom', label: 'Monokrom', desc: 'Hitam-putih kontras tinggi klasik' },
+] as const;
+
+export const DEFAULT_AI_ENHANCE_PROMPT: string = IMPROVE_PRESETS[0].label;
 
 interface LocalGradeProfile {
   shadowLift: number;
@@ -15,24 +22,22 @@ interface LocalGradeProfile {
   mono: boolean;
 }
 
-function resolvePromptProfile(prompt: string): LocalGradeProfile {
-  const p = prompt.toLowerCase();
-  const isNight = /malam|night|gelap|low\s*light|redup/.test(p);
-  const isWarm = /hangat|warm|golden|senja|sunset|kuning/.test(p);
-  const isCool = /sejuk|cool|dingin|biru|blue/.test(p);
-  const isMono = /hitam\s*putih|black\s*and\s*white|\bbw\b|monokrom|mono/.test(p);
-  const isFilm = /film|log|cinematic|sinematik|analog|vintage/.test(p);
-  const isPunchy = /vivid|cerah|pekat|tajam|sharp|jernih|hd|4k/.test(p);
+function resolvePromptProfile(preset: string): LocalGradeProfile {
+  const p = preset.toLowerCase();
+  const isNight = /minim\s*cahaya|malam|night|low\s*light|redup/.test(p);
+  const isMono = /monokrom|mono|hitam\s*putih/.test(p);
+  const isFilm = /filmis|film|log|analog|vintage/.test(p);
+  const isPunchy = /tajam|jernih|crisp|vivid|sharp/.test(p);
 
   return {
-    shadowLift: isNight ? 0.24 : 0.14,
-    highlightRecover: isNight ? 0.12 : 0.1,
-    contrast: isMono ? 1.22 : isFilm ? 1.06 : isPunchy ? 1.15 : 1.12,
-    saturation: isMono ? 0 : isFilm ? 0.94 : isPunchy ? 1.18 : 1.08,
-    warmth: isWarm ? 0.08 : isCool ? -0.07 : 0.02,
-    sharpen: isPunchy ? 0.65 : isNight ? 0.35 : 0.48,
-    denoise: isNight ? 0.62 : 0.32,
-    blackFloor: isFilm ? 10 : 0,
+    shadowLift: isNight ? 0.24 : isFilm || isMono ? 0.12 : 0.14,
+    highlightRecover: isNight || isFilm ? 0.12 : 0.1,
+    contrast: isMono ? 1.22 : isFilm ? 1.05 : isPunchy ? 1.15 : 1.1,
+    saturation: isMono ? 0 : isFilm ? 0.92 : isPunchy ? 1.14 : 1.06,
+    warmth: isMono ? 0 : isFilm ? 0.03 : isPunchy ? 0.01 : 0.015,
+    sharpen: isPunchy ? 0.65 : isNight ? 0.34 : isMono ? 0.5 : isFilm ? 0.38 : 0.45,
+    denoise: isNight ? 0.62 : isPunchy ? 0.26 : 0.32,
+    blackFloor: isFilm ? 10 : isMono ? 4 : 0,
     mono: isMono,
   };
 }
@@ -42,18 +47,17 @@ function clampByte(v: number): number {
 }
 
 /**
- * 100% free, offline, on-device DSLR optics enhancer:
- * - Chroma-safe shadow/midtone denoising (reduces phone sensor grain)
- * - Shadow lift + highlight roll-off + natural DSLR S-curve
- * - Edge-aware unsharp masking for optical micro-clarity
- * - Keyword-aware tone tuning from the user's prompt
+ * 100% free, offline, on-device image enhancer:
+ * - Chroma-safe shadow/midtone denoising
+ * - Shadow lift + highlight roll-off + tone curve
+ * - Edge-aware unsharp masking for detail clarity
  */
 export async function enhanceImageWithAi(
   source: HTMLCanvasElement,
-  prompt: string = DEFAULT_AI_ENHANCE_PROMPT
+  preset: string = DEFAULT_AI_ENHANCE_PROMPT
 ): Promise<AiEnhanceResult> {
-  const cleanPrompt = prompt.trim() || DEFAULT_AI_ENHANCE_PROMPT;
-  const profile = resolvePromptProfile(cleanPrompt);
+  const cleanPreset = preset.trim() || DEFAULT_AI_ENHANCE_PROMPT;
+  const profile = resolvePromptProfile(cleanPreset);
 
   const w = source.width;
   const h = source.height;
@@ -62,7 +66,7 @@ export async function enhanceImageWithAi(
   work.height = h;
   const ctx = work.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
-    throw new Error('Gagal menyiapkan kanvas pemrosesan DSLR lokal.');
+    throw new Error('Gagal menyiapkan kanvas Improve Gambar.');
   }
   ctx.drawImage(source, 0, 0, w, h);
 
@@ -218,8 +222,8 @@ export async function enhanceImageWithAi(
     dataUrl: work.toDataURL('image/jpeg', 0.94),
     width: w,
     height: h,
-    prompt: cleanPrompt,
-    model: 'local-dslr',
+    prompt: cleanPreset,
+    model: 'local-improve',
   };
 }
 
@@ -229,7 +233,7 @@ export async function enhanceImageWithAi(
 export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
   const res = await fetch(dataUrl);
   if (!res.ok) {
-    throw new Error('Gagal membaca gambar hasil DSLR lokal.');
+    throw new Error('Gagal membaca hasil Improve Gambar.');
   }
   return await res.blob();
 }

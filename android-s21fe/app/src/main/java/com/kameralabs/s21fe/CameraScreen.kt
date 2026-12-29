@@ -111,8 +111,8 @@ fun CameraScreen(
             return@Box
         }
 
-        // Full-bleed Viewfinder TextureView with unified pinch-to-zoom + single-finger mode swipe
-        Box(
+        // Full-screen gesture layer + aspect-accurate centered viewfinder (zero vertical stretch)
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
@@ -183,75 +183,101 @@ fun CameraScreen(
                         }
                     }
                 }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { offset ->
-                            if (currentState.isPinching) return@detectTapGestures
-                            val xf = offset.x / size.width.coerceAtLeast(1)
-                            val yf = offset.y / size.height.coerceAtLeast(1)
-                            viewModel.setFocusPoint(xf, yf, locked = false)
-                            controller.triggerFocusAndMetering(xf, yf, lock = false)
-                        },
-                        onLongPress = { offset ->
-                            if (currentState.isPinching) return@detectTapGestures
-                            val xf = offset.x / size.width.coerceAtLeast(1)
-                            val yf = offset.y / size.height.coerceAtLeast(1)
-                            viewModel.setFocusPoint(xf, yf, locked = true)
-                            controller.triggerFocusAndMetering(xf, yf, lock = true)
-                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        ) {
+            val containerAspect = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+            val targetPortraitAspect = when (state.aspectRatio) {
+                AspectRatioOption.RATIO_4_3 -> 3f / 4f
+                AspectRatioOption.RATIO_16_9 -> 9f / 16f
+                AspectRatioOption.RATIO_1_1 -> 1f
+                AspectRatioOption.FULL -> containerAspect
+            }
+            val frameModifier = if (state.aspectRatio == AspectRatioOption.FULL) {
+                Modifier.fillMaxSize()
+            } else if (targetPortraitAspect >= containerAspect) {
+                Modifier.fillMaxWidth().aspectRatio(targetPortraitAspect)
+            } else {
+                Modifier.fillMaxHeight().aspectRatio(targetPortraitAspect)
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .then(frameModifier)
+                    .clip(RoundedCornerShape(0.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { offset ->
+                                if (currentState.isPinching) return@detectTapGestures
+                                val xf = offset.x / size.width.coerceAtLeast(1)
+                                val yf = offset.y / size.height.coerceAtLeast(1)
+                                viewModel.setFocusPoint(xf, yf, locked = false)
+                                controller.triggerFocusAndMetering(xf, yf, lock = false)
+                            },
+                            onLongPress = { offset ->
+                                if (currentState.isPinching) return@detectTapGestures
+                                val xf = offset.x / size.width.coerceAtLeast(1)
+                                val yf = offset.y / size.height.coerceAtLeast(1)
+                                viewModel.setFocusPoint(xf, yf, locked = true)
+                                controller.triggerFocusAndMetering(xf, yf, lock = true)
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            }
+                        )
+                    }
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                    controller.attachTextureView(this@apply)
+                                    controller.openCamera(state.activeLens)
+                                    controller.configurePreviewTransform(this@apply, currentState.previewSize)
+                                }
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                    controller.configurePreviewTransform(this@apply, currentState.previewSize)
+                                }
+                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                    controller.closeCamera()
+                                    return true
+                                }
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                            }
+                            controller.attachTextureView(this)
+                        }
+                    },
+                    update = { tv ->
+                        controller.configurePreviewTransform(tv, state.previewSize)
+                        applyLutRenderEffect(tv, state.lutPreset)
+                    }
+                )
+
+                // Composition grid (Rule of thirds / Golden Ratio)
+                if (state.gridMode != GridMode.OFF) {
+                    CompositionGrid(mode = state.gridMode, modifier = Modifier.fillMaxSize())
+                }
+
+                // Subtle Rotation Vector Horizon Level (turns green at 0° lock)
+                if (state.showLevel) {
+                    HorizonLevelOverlay(
+                        rollDegrees = state.rollDegrees,
+                        isLocked = state.isLevelLocked,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+
+                // Tap-to-focus ring + vertical EV slider beside it
+                state.focusPoint?.let { fp ->
+                    FocusRingWithEvSlider(
+                        focusPoint = fp,
+                        evIndex = state.manual.evIndex,
+                        evRange = state.activeLens?.evRange,
+                        onEvChange = { newEv ->
+                            viewModel.updateManual { it.copy(evIndex = newEv) }
+                            controller.updateRepeatingRequest()
                         }
                     )
                 }
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    TextureView(ctx).apply {
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                controller.attachTextureView(this@apply)
-                                controller.openCamera(state.activeLens)
-                            }
-                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
-                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                controller.closeCamera()
-                                return true
-                            }
-                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
-                        }
-                        controller.attachTextureView(this)
-                    }
-                },
-                update = { tv ->
-                    applyLutRenderEffect(tv, state.lutPreset)
-                }
-            )
-
-            // Composition grid (Rule of thirds / Golden Ratio)
-            if (state.gridMode != GridMode.OFF) {
-                CompositionGrid(mode = state.gridMode, modifier = Modifier.fillMaxSize())
-            }
-
-            // Subtle Rotation Vector Horizon Level (turns green at 0° lock)
-            if (state.showLevel) {
-                HorizonLevelOverlay(
-                    rollDegrees = state.rollDegrees,
-                    isLocked = state.isLevelLocked,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            }
-
-            // Tap-to-focus ring + vertical EV slider beside it
-            state.focusPoint?.let { fp ->
-                FocusRingWithEvSlider(
-                    focusPoint = fp,
-                    evIndex = state.manual.evIndex,
-                    evRange = state.activeLens?.evRange,
-                    onEvChange = { newEv ->
-                        viewModel.updateManual { it.copy(evIndex = newEv) }
-                        controller.updateRepeatingRequest()
-                    }
-                )
             }
         }
 
@@ -294,7 +320,7 @@ fun CameraScreen(
             )
         }
 
-        // Honest hardware 10-bit LOG availability tooltip when Flat/LOG preview is enabled
+        // Honest LUT / 10-bit LOG availability tooltip when LOG preview is enabled
         AnimatedVisibility(
             visible = state.showLutTooltip,
             enter = fadeIn(),
@@ -305,6 +331,15 @@ fun CameraScreen(
                 .padding(top = 64.dp, start = 20.dp, end = 20.dp)
         ) {
             val hw10 = state.activeLens?.supports10BitDynamicRange == true
+            val tooltipText = when (state.lutPreset) {
+                LutPreset.APPLE_LOG_2 ->
+                    "Pratinjau LUT Apple 2 Log aktif (non-destruktif): shadow matte & highlight lembut."
+                else -> if (hw10) {
+                    "Pratinjau Flat/LOG aktif (non-destruktif). Perangkat mendukung profil dinamis 10-bit via Camera2."
+                } else {
+                    "Pratinjau Flat/LOG bersifat non-destruktif. Ketersediaan LOG 10-bit hardware bergantung pada dukungan Camera2 perangkat."
+                }
+            }
             Surface(
                 color = NavyGlass,
                 shape = RoundedCornerShape(16.dp),
@@ -312,11 +347,7 @@ fun CameraScreen(
                 onClick = viewModel::dismissLutTooltip
             ) {
                 Text(
-                    text = if (hw10) {
-                        "Pratinjau Flat/LOG aktif (non-destruktif). Perangkat mendukung profil dinamis 10-bit via Camera2."
-                    } else {
-                        "Pratinjau Flat/LOG bersifat non-destruktif. Ketersediaan LOG 10-bit hardware bergantung pada dukungan Camera2 perangkat."
-                    },
+                    text = tooltipText,
                     color = Color.White,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -405,9 +436,9 @@ fun CameraScreen(
                 onCycleFrame = viewModel::cycleFrameTemplate,
                 onToggleAudioMeter = viewModel::toggleAudioMeter,
                 onToggleLivePhoto = viewModel::toggleLivePhoto,
-                onOpenAiDslr = {
+                onOpenImproveImage = {
                     if (state.lastCaptureUri == null) {
-                        viewModel.showToast("Ambil foto dulu untuk diproses DSLR lokal")
+                        viewModel.showToast("Ambil foto dulu untuk Improve Gambar")
                     } else {
                         viewModel.toggleInspectorSheet(true)
                     }
@@ -632,10 +663,10 @@ fun CameraScreen(
             ) {
                 ExifInspectorSheetContent(
                     exif = state.lastCaptureExif,
-                    aiPrompt = state.aiDslrPrompt,
-                    aiProcessing = state.aiDslrProcessing,
-                    onPromptChange = viewModel::updateAiDslrPrompt,
-                    onEnhanceAi = viewModel::enhanceLastCaptureWithAi,
+                    selectedProfile = state.improveProfile,
+                    isImproving = state.isImprovingImage,
+                    onSelectProfile = viewModel::selectImproveProfile,
+                    onImproveImage = viewModel::improveLastCapture,
                     onOpenGallery = {
                         viewModel.toggleInspectorSheet(false)
                         onOpenGallery()
@@ -752,7 +783,7 @@ private fun FloatingQuickDock(
     onCycleFrame: () -> Unit,
     onToggleAudioMeter: () -> Unit,
     onToggleLivePhoto: () -> Unit,
-    onOpenAiDslr: () -> Unit
+    onOpenImproveImage: () -> Unit
 ) {
     val activeFilm = state.availableFilms.firstOrNull { it.id == state.selectedFilmId }
     val activeFrame = state.availableFrames.firstOrNull { it.id == state.selectedFrameId }
@@ -770,7 +801,7 @@ private fun FloatingQuickDock(
                 onClick = onToggleLivePhoto
             )
         }
-        DockChip("DSLR Lokal", state.aiDslrProcessing, onOpenAiDslr)
+        DockChip("Improve Gambar", state.isImprovingImage, onOpenImproveImage)
         DockChip("Grid: ${state.gridMode.labelId}", state.gridMode != GridMode.OFF, onCycleGrid)
         DockChip("Level", state.showLevel, onToggleLevel)
         DockChip("HDR", state.hdrEnabled, onToggleHdr)
@@ -1157,7 +1188,7 @@ private fun SettingsInfoSheetContent(state: CameraHudUiState, viewModel: CameraH
         InfoRow("Shader Glass", if (flags.hasGlassShaderAssets) "${flags.glassShaderFiles.size} file" else "Belum ada")
 
         Text(
-            "DSLR Lokal & adapter aset berjalan 100% gratis & offline tanpa API key.",
+            "Improve Gambar, LUT Apple 2 Log, & pemuatan preset berjalan 100% lokal di perangkat.",
             color = MutedText,
             fontSize = 11.sp
         )
@@ -1172,10 +1203,10 @@ private fun SettingsInfoSheetContent(state: CameraHudUiState, viewModel: CameraH
 @Composable
 private fun ExifInspectorSheetContent(
     exif: ExifInspectorData,
-    aiPrompt: String,
-    aiProcessing: Boolean,
-    onPromptChange: (String) -> Unit,
-    onEnhanceAi: () -> Unit,
+    selectedProfile: ImproveProfile,
+    isImproving: Boolean,
+    onSelectProfile: (ImproveProfile) -> Unit,
+    onImproveImage: () -> Unit,
     onOpenGallery: () -> Unit
 ) {
     Column(
@@ -1184,7 +1215,7 @@ private fun ExifInspectorSheetContent(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Inspektor EXIF & AI DSLR", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text("Inspektor EXIF & Improve Gambar", fontSize = 17.sp, fontWeight = FontWeight.Bold)
         InfoRow("File", exif.fileName)
         InfoRow("Resolusi", exif.resolution)
         InfoRow("Panjang Fokus", exif.focalLength)
@@ -1195,37 +1226,47 @@ private fun ExifInspectorSheetContent(
             InfoRow("Clip Live (3 dtk)", exif.livePhotoClipName)
         }
         Spacer(Modifier.height(4.dp))
-        OutlinedTextField(
-            value = aiPrompt,
-            onValueChange = onPromptChange,
-            label = { Text("Prompt DSLR Lokal (Gratis · Offline)") },
-            maxLines = 2,
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = AccentAmber,
-                unfocusedBorderColor = NavyBorder,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedLabelColor = AccentAmber,
-                unfocusedLabelColor = MutedText
-            )
+        Text(
+            text = "Profil Improve Gambar (Lokal)",
+            color = AccentAmber,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ImproveProfile.entries.forEach { profile ->
+                DockChip(
+                    label = profile.label,
+                    active = profile == selectedProfile,
+                    onClick = { onSelectProfile(profile) }
+                )
+            }
+        }
+        Text(
+            text = selectedProfile.subtitle,
+            color = MutedText,
+            fontSize = 11.sp
         )
         Button(
-            onClick = onEnhanceAi,
-            enabled = !aiProcessing,
+            onClick = onImproveImage,
+            enabled = !isImproving,
             colors = ButtonDefaults.buttonColors(containerColor = NavyGlass, contentColor = AccentAmber),
             modifier = Modifier.fillMaxWidth()
         ) {
-            if (aiProcessing) {
+            if (isImproving) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = AccentAmber
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("Memproses DSLR Lokal...", fontWeight = FontWeight.Bold)
+                Text("Memproses Gambar...", fontWeight = FontWeight.Bold)
             } else {
-                Text("Tingkatkan DSLR Lokal", fontWeight = FontWeight.Bold)
+                Text("Improve Gambar", fontWeight = FontWeight.Bold)
             }
         }
         Button(
@@ -1302,6 +1343,20 @@ private fun applyLutRenderEffect(textureView: TextureView, preset: LutPreset) {
                         0.82f, 0f, 0f, 0f, 24f,
                         0f, 0.82f, 0f, 0f, 24f,
                         0f, 0f, 0.84f, 0f, 26f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+        LutPreset.APPLE_LOG_2 -> ColorMatrix().apply {
+            // Apple Log 2 preview: 0.90 saturation + lifted matte charcoal shadows + creamy warm highlight roll-off
+            setSaturation(0.90f)
+            postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        0.96f, 0f, 0f, 0f, 13f,
+                        0f, 0.95f, 0f, 0f, 11f,
+                        0f, 0f, 0.93f, 0f, 8f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 )

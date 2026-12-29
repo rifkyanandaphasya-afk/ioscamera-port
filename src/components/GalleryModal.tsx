@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { MediaItem } from '../types/camera';
-import { DEFAULT_AI_ENHANCE_PROMPT } from '../lib/aiCam';
+import { DEFAULT_AI_ENHANCE_PROMPT, IMPROVE_PRESETS } from '../lib/aiCam';
 import { triggerDownload } from '../lib/gallery';
 
 interface GalleryModalProps {
@@ -103,7 +103,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
 
   const isEnhanced = Boolean(item?.aiEnhanced || item?.telephotoEnhanced);
   const hasCompare = Boolean(item?.originalUrl && isEnhanced && showCompare);
-  const enhancedBadge = item?.aiEnhanced ? 'AI DSLR' : '10x TELEPHOTO';
+  const enhancedBadge = item?.aiEnhanced ? 'IMPROVE GAMBAR' : '10x TELEPHOTO';
 
   return (
     <div
@@ -185,14 +185,14 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   ? 'cam-glass-active text-[#FFD60A]'
                   : 'cam-glass text-white'
               }`}
-              aria-label="Perbaiki kualitas dengan AI DSLR"
+              aria-label="Improve Gambar"
             >
               {enhancingAi ? (
                 <Loader2 className="h-4 w-4 animate-spin text-[#FFD60A]" />
               ) : (
                 <Sparkles className="h-4 w-4 text-[#FFD60A]" />
               )}
-              <span className="hidden sm:inline">AI DSLR</span>
+              <span className="hidden sm:inline">Improve</span>
             </button>
           )}
           {item && (
@@ -318,45 +318,37 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
         )}
 
         {item && item.kind !== 'video' && onEnhanceAi && aiPromptOpen && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleRunAi();
-            }}
-            className="cam-panel absolute bottom-4 left-4 right-4 z-20 mx-auto max-w-lg p-3"
-          >
-            <div className="mb-1.5 flex items-center justify-between">
+          <div className="cam-panel absolute bottom-4 left-4 right-4 z-20 mx-auto max-w-lg p-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#FFD60A]">
                 <Sparkles className="h-3.5 w-3.5" />
-                AI DSLR · Lokal (Gratis)
+                Improve Gambar · Lokal
               </span>
               <button
                 type="button"
-                onClick={() => setAiPrompt(DEFAULT_AI_ENHANCE_PROMPT)}
-                className="text-[10px] font-semibold text-white/60 hover:text-white cursor-pointer"
-              >
-                Reset prompt
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder={DEFAULT_AI_ENHANCE_PROMPT}
-                maxLength={400}
-                className="min-w-0 flex-1 rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-[12px] text-white placeholder:text-white/40 focus:border-[#FFD60A]/60 focus:outline-none"
-              />
-              <button
-                type="submit"
+                onClick={() => void handleRunAi()}
                 disabled={enhancingAi}
-                className="cam-chip cam-chip-active flex h-9 shrink-0 items-center gap-1.5 px-3.5 text-[12px] font-bold text-[#FFD60A] cursor-pointer disabled:opacity-60"
+                className="cam-chip cam-chip-active flex h-8 shrink-0 items-center gap-1.5 px-3 text-[11px] font-bold text-[#FFD60A] cursor-pointer disabled:opacity-60"
               >
-                {enhancingAi && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>{enhancingAi ? 'Memproses...' : 'Proses'}</span>
+                {enhancingAi && <Loader2 className="h-3 w-3 animate-spin" />}
+                <span>{enhancingAi ? 'Memproses...' : 'Improve Gambar'}</span>
               </button>
             </div>
-          </form>
+            <div className="flex flex-wrap gap-1.5">
+              {IMPROVE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setAiPrompt(preset.label)}
+                  className={`cam-chip h-7 px-2.5 text-[11px] font-semibold cursor-pointer ${
+                    aiPrompt === preset.label ? 'cam-chip-active text-[#FFD60A]' : 'text-white/80'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         {item?.aiEnhanced && item.aiPrompt && !aiPromptOpen && (
@@ -364,7 +356,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
             <div className="flex items-center gap-2 text-[11px]">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FFD60A]" />
               <span className="truncate text-white/85">
-                <strong className="text-[#FFD60A]">AI DSLR:</strong> {item.aiPrompt}
+                <strong className="text-[#FFD60A]">Improve Gambar:</strong> {item.aiPrompt}
               </span>
             </div>
           </div>
