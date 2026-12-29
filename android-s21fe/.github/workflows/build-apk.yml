@@ -28,7 +28,15 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Debug APK
-        run: gradle --no-daemon assembleDebug
+        run: |
+          set -o pipefail
+          gradle --no-daemon --console=plain assembleDebug 2>&1 | tee /tmp/gradle-build.log || {
+            echo "### Kotlin / Gradle Build Errors" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^(e: |FAILURE:|> |.*error:)' /tmp/gradle-build.log | head -n 60 >> "$GITHUB_STEP_SUMMARY" || tail -n 60 /tmp/gradle-build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

@@ -144,8 +144,7 @@ data class CameraHudUiState(
     val showInspectorSheet: Boolean = false,
     val statusToast: String? = null,
     val previewSize: Size = Size(1440, 1080),
-    val aiDslrPrompt: String = AiDslrClient.DEFAULT_PROMPT,
-    val aiDslrBackendUrl: String = BuildConfig.AI_ENHANCE_BACKEND_URL,
+    val aiDslrPrompt: String = LocalDslrEnhancer.DEFAULT_PROMPT,
     val aiDslrProcessing: Boolean = false
 )
 
@@ -166,13 +165,7 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
     private val orientationAngles = FloatArray(3)
     private var smoothedRoll = 0f
 
-    private val prefs =
-        application.getSharedPreferences("kamera_pro_prefs", Context.MODE_PRIVATE)
-
     init {
-        val savedBackendUrl = prefs.getString("ai_dslr_backend_url", null)
-            ?.takeIf { it.isNotBlank() }
-            ?: BuildConfig.AI_ENHANCE_BACKEND_URL
         val discovered = CameraCapabilityDiscovery.discover(application)
         val initialLens = discovered.backLenses.firstOrNull { it.role == LensRole.MAIN_WIDE }
             ?: discovered.backLenses.firstOrNull()
@@ -182,8 +175,7 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
                 activeLens = initialLens,
                 activeZoomLabel = initialLens?.displayLabel ?: "1x Main",
                 oisEnabled = initialLens?.supportsOis ?: false,
-                eisEnabled = initialLens?.supportsEis ?: false,
-                aiDslrBackendUrl = savedBackendUrl
+                eisEnabled = initialLens?.supportsEis ?: false
             )
         }
     }
@@ -420,38 +412,20 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(aiDslrPrompt = prompt.take(400)) }
     }
 
-    fun updateAiDslrBackendUrl(url: String) {
-        val trimmed = url.trim()
-        prefs.edit().putString("ai_dslr_backend_url", trimmed).apply()
-        _uiState.update { it.copy(aiDslrBackendUrl = trimmed) }
-    }
-
     fun enhanceLastCaptureWithAi() {
         val snapshot = _uiState.value
         val sourceUri = snapshot.lastCaptureUri
         if (sourceUri == null) {
-            showToast("Ambil foto dulu sebelum memproses AI DSLR")
+            showToast("Ambil foto dulu sebelum memproses DSLR lokal")
             return
         }
         if (snapshot.aiDslrProcessing) return
 
-        val backendUrl = snapshot.aiDslrBackendUrl.trim()
-        if (backendUrl.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    showSettingsSheet = true,
-                    statusToast = "Isi URL Server AI DSLR di Pengaturan terlebih dahulu"
-                )
-            }
-            return
-        }
-
-        _uiState.update { it.copy(aiDslrProcessing = true, statusToast = "Memproses AI DSLR...") }
+        _uiState.update { it.copy(aiDslrProcessing = true, statusToast = "Memproses DSLR lokal...") }
         viewModelScope.launch {
-            val result = AiDslrClient.enhanceSavedPhoto(
+            val result = LocalDslrEnhancer.enhanceSavedPhoto(
                 context = getApplication(),
                 sourceUri = sourceUri,
-                backendBaseUrl = backendUrl,
                 prompt = snapshot.aiDslrPrompt
             )
             result.onSuccess { enhanced ->
@@ -466,7 +440,7 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
                         prevExif.resolution
                     },
                     fileSizeText = "$sizeKb KB",
-                    format = "AI DSLR (FLUX)"
+                    format = "DSLR Lokal (Gratis)"
                 ) ?: ExifInspectorData(
                     uri = enhanced.savedUri,
                     fileName = enhanced.fileName,
@@ -476,21 +450,21 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
                     shutterSpeed = "-",
                     aperture = "-",
                     fileSizeText = "$sizeKb KB",
-                    format = "AI DSLR (FLUX)"
+                    format = "DSLR Lokal (Gratis)"
                 )
                 _uiState.update {
                     it.copy(
                         aiDslrProcessing = false,
                         lastCaptureUri = enhanced.savedUri,
                         lastCaptureExif = updatedExif,
-                        statusToast = "Foto AI DSLR tersimpan ke DCIM/KameraPro"
+                        statusToast = "Foto DSLR lokal tersimpan ke DCIM/KameraPro"
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         aiDslrProcessing = false,
-                        statusToast = err.message ?: "Gagal memproses AI DSLR"
+                        statusToast = err.message ?: "Gagal memproses DSLR lokal"
                     )
                 }
             }

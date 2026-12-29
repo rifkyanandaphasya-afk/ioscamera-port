@@ -1,21 +1,8 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-
-val localProps = Properties().apply {
-    val file = rootProject.file("local.properties")
-    if (file.exists()) {
-        file.inputStream().use(::load)
-    }
-}
-
-val aiEnhanceBackendUrl = (localProps.getProperty("AI_ENHANCE_BACKEND_URL") ?: "")
-    .trim()
-    .replace("\"", "\\\"")
 
 android {
     namespace = "com.kameralabs.s21fe"
@@ -28,9 +15,6 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
-
-        // Points to your deployed server hosting POST /api/ai-cam/enhance (keeps FAL_KEY on server)
-        buildConfigField("String", "AI_ENHANCE_BACKEND_URL", "\"$aiEnhanceBackendUrl\"")
     }
 
     buildTypes {
@@ -54,7 +38,6 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 }
 
@@ -74,7 +57,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 
-    // Coroutines for non-blocking capture, MediaStore I/O, AI DSLR HTTP, and audio/histogram streams
+    // Coroutines for non-blocking capture, MediaStore I/O, local DSLR processing, and audio/histogram streams
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // CameraX optional interop (e.g., future ExtensionMode bokeh/night fallback)

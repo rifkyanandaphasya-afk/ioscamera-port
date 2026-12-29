@@ -1172,7 +1172,7 @@ export const CameraApp: React.FC = () => {
         width: thumbCanvas.width,
         height: thumbCanvas.height,
         createdAt: Date.now(),
-        meta: 'AI DSLR · FLUX',
+        meta: 'AI DSLR · Lokal',
         aiEnhanced: true,
         aiPrompt: result.prompt,
         originalUrl: origUrl,
@@ -1662,7 +1662,7 @@ export const CameraApp: React.FC = () => {
         </div>
       </main>
 
-      {/* FLUX Kontext AI DSLR floating HUD */}
+      {/* Free offline local DSLR enhancer floating HUD */}
       {aiOn && !recording && (
         <div
           className="cam-panel animate-panel-in fixed left-3 right-3 top-[74px] z-30 mx-auto max-w-[420px] px-3.5 py-2.5"
@@ -1672,7 +1672,7 @@ export const CameraApp: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#FFD60A]">
               <Sparkles className="h-4 w-4" />
-              <span>AI CAM · FLUX DSLR</span>
+              <span>AI CAM · DSLR Lokal</span>
             </div>
             <button
               type="button"

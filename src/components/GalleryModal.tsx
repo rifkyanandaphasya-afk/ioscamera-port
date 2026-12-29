@@ -328,7 +328,7 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
             <div className="mb-1.5 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#FFD60A]">
                 <Sparkles className="h-3.5 w-3.5" />
-                AI DSLR · FLUX Kontext
+                AI DSLR · Lokal (Gratis)
               </span>
               <button
                 type="button"

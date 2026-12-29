@@ -977,24 +977,8 @@ private fun SettingsInfoSheetContent(state: CameraHudUiState, viewModel: CameraH
             Switch(checked = state.showHistogram, onCheckedChange = { viewModel.toggleHistogram() })
         }
 
-        OutlinedTextField(
-            value = state.aiDslrBackendUrl,
-            onValueChange = viewModel::updateAiDslrBackendUrl,
-            label = { Text("URL Server AI DSLR (HTTPS)") },
-            placeholder = { Text("https://backend-kamu.run.app") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = AccentAmber,
-                unfocusedBorderColor = NavyBorder,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedLabelColor = AccentAmber,
-                unfocusedLabelColor = MutedText
-            )
-        )
         Text(
-            "FAL_KEY disimpan di server backend, bukan di dalam APK.",
+            "DSLR Lokal aktif 100% gratis & offline tanpa API key.",
             color = MutedText,
             fontSize = 11.sp
         )
@@ -1032,7 +1016,7 @@ private fun ExifInspectorSheetContent(
         OutlinedTextField(
             value = aiPrompt,
             onValueChange = onPromptChange,
-            label = { Text("Prompt AI DSLR (FLUX Kontext)") },
+            label = { Text("Prompt DSLR Lokal (Gratis · Offline)") },
             maxLines = 2,
             modifier = Modifier.fillMaxWidth(),
             colors = OutlinedTextFieldDefaults.colors(
@@ -1057,9 +1041,9 @@ private fun ExifInspectorSheetContent(
                     color = AccentAmber
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("Memproses AI DSLR...", fontWeight = FontWeight.Bold)
+                Text("Memproses DSLR Lokal...", fontWeight = FontWeight.Bold)
             } else {
-                Text("Tingkatkan AI DSLR", fontWeight = FontWeight.Bold)
+                Text("Tingkatkan DSLR Lokal", fontWeight = FontWeight.Bold)
             }
         }
         Button(
