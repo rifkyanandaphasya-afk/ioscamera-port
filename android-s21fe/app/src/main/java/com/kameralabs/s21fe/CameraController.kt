@@ -1,8 +1,10 @@
 package com.kameralabs.s21fe
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.graphics.Rect
@@ -22,10 +24,12 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.*
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -68,6 +72,21 @@ class CameraController(
     private var lastCaptureTimeNs: Long = 0L
     private var isBurstActive = false
     private var isClosed = true
+    private var livePhotoJob: Job? = null
+    private var liveRecorder: MediaRecorder? = null
+    private var liveOutputFile: File? = null
+    @Volatile private var isLivePhotoActive = false
+    @Volatile private var pendingLiveClipName: String? = null
+    private val repeatingUpdateQueued = AtomicBoolean(false)
+    private val soundPlayer = CameraSoundPlayer(context)
+
+    fun hasCustomShutterAudio(): Boolean = soundPlayer.hasCustomShutter
+    fun hasCustomBurstAudio(): Boolean = soundPlayer.hasCustomBurst
+
+    fun release() {
+        stopBackgroundThread()
+        soundPlayer.release()
+    }
 
     fun attachTextureView(textureView: TextureView) {
         previewTextureView = textureView
@@ -277,14 +296,36 @@ class CameraController(
         }
     }
 
-    /** Safely applies zoom, flash/torch, OIS/EIS, and Pro manual CaptureRequest keys. */
-    fun updateRepeatingRequest() {
+    /**
+     * Safely applies zoom, flash/torch, OIS/EIS, and Pro manual CaptureRequest keys.
+     * Coalesces rapid calls onto cameraHandler so pinch/interpolation stays smooth.
+     */
+    fun updateRepeatingRequest(immediate: Boolean = false) {
+        val handler = cameraHandler
+        if (handler == null || immediate) {
+            applyRepeatingRequestInternal()
+            return
+        }
+        if (repeatingUpdateQueued.compareAndSet(false, true)) {
+            handler.post {
+                repeatingUpdateQueued.set(false)
+                applyRepeatingRequestInternal()
+            }
+        }
+    }
+
+    private fun applyRepeatingRequestInternal() {
+        if (isClosed) return
         val session = captureSession ?: return
         val builder = previewRequestBuilder ?: return
         val lens = activeLens ?: return
         val state = viewModel.uiState.value
 
         applyCommonRequestKeys(builder, lens, state, isStillCapture = false)
+        // Always keep precapture/AF triggers idle during repeating preview
+        runCatching {
+            builder.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE)
+        }
 
         runCatching {
             session.setRepeatingRequest(builder.build(), null, cameraHandler)
@@ -297,23 +338,48 @@ class CameraController(
         }
     }
 
+    private fun effectiveFlashSupported(lens: CameraLensSpec, state: CameraHudUiState): Boolean {
+        if (lens.supportsFlash) return true
+        val charHasFlash = activeCharacteristics?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        if (charHasFlash) return true
+        return !state.isFrontCamera && state.discoveredSet?.backLenses?.any { it.supportsFlash } == true
+    }
+
+    private fun supportedAeModes(): IntArray {
+        return activeCharacteristics?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES)
+            ?: intArrayOf(CaptureRequest.CONTROL_AE_MODE_ON)
+    }
+
+    private fun computeLocalLensZoom(globalZoom: Float, lens: CameraLensSpec): Float {
+        // Logical multi-cameras accept zoom relative to 1x main wide lens directly.
+        // Standalone physical child lenses use 1.0x relative to their own focal length.
+        val rawLocal = if (
+            lens.physicalCameraId != null ||
+            lens.role == LensRole.MAIN_WIDE ||
+            lens.role == LensRole.FRONT ||
+            lens.supportsLogicalMultiCamera
+        ) {
+            globalZoom
+        } else {
+            globalZoom / lens.nominalZoomRatio.coerceAtLeast(0.1f)
+        }
+        return rawLocal.coerceIn(lens.zoomRatioRange.lower, lens.zoomRatioRange.upper)
+    }
+
     private fun applyCommonRequestKeys(
         builder: CaptureRequest.Builder,
         lens: CameraLensSpec,
         state: CameraHudUiState,
         isStillCapture: Boolean
     ) {
-        // Zoom ratio (API 30+) or safe crop region fallback
+        // Zoom ratio (API 30+) or safe crop region fallback with optical lens ratio continuity
+        val localZoom = computeLocalLensZoom(state.currentZoomRatio, lens)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val clampedZoom = state.currentZoomRatio.coerceIn(
-                lens.zoomRatioRange.lower,
-                lens.zoomRatioRange.upper
-            )
-            runCatching { builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, clampedZoom) }
+            runCatching { builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, localZoom) }
         } else {
             val rect = activeCharacteristics?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-            if (rect != null && state.currentZoomRatio > 1.0f) {
-                val z = state.currentZoomRatio.coerceIn(1f, lens.zoomRatioRange.upper)
+            if (rect != null && localZoom > 1.0f) {
+                val z = localZoom.coerceIn(1f, lens.zoomRatioRange.upper)
                 val cw = (rect.width() / z).toInt()
                 val ch = (rect.height() / z).toInt()
                 val left = (rect.width() - cw) / 2
@@ -344,39 +410,13 @@ class CameraController(
             }
         }
 
-        // Flash / Torch
-        if (lens.supportsFlash) {
-            runCatching {
-                when (state.flashState) {
-                    FlashState.TORCH -> {
-                        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
-                    }
-                    FlashState.ON -> {
-                        builder.set(
-                            CaptureRequest.CONTROL_AE_MODE,
-                            if (isStillCapture) CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
-                            else CaptureRequest.CONTROL_AE_MODE_ON
-                        )
-                        builder.set(
-                            CaptureRequest.FLASH_MODE,
-                            if (isStillCapture) CaptureRequest.FLASH_MODE_SINGLE else CaptureRequest.FLASH_MODE_OFF
-                        )
-                    }
-                    FlashState.AUTO -> {
-                        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
-                        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
-                    }
-                    FlashState.OFF -> {
-                        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
-                    }
-                }
-            }
-        }
-
-        // Pro manual controls (guarded by hardware capability flags)
+        // Pro manual controls applied BEFORE flash so AE mode never silently clobbers torch/flash.
         val m = state.manual
-        if (state.mode == CameraMode.PRO && lens.supportsManualSensor && (!m.autoIso || !m.autoShutter)) {
+        val isManualExposure = state.mode == CameraMode.PRO &&
+            lens.supportsManualSensor &&
+            (!m.autoIso || !m.autoShutter)
+
+        if (isManualExposure) {
             runCatching {
                 builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                 val isoVal = lens.isoRange?.let { m.iso.coerceIn(it.lower, it.upper) } ?: m.iso
@@ -390,6 +430,60 @@ class CameraController(
                 if (lens.evRange != null) {
                     val ev = m.evIndex.coerceIn(lens.evRange.lower, lens.evRange.upper)
                     builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, ev)
+                }
+            }
+        }
+
+        // Flash / Torch synchronization (Samsung Camera2 HAL compatible)
+        val canFlash = effectiveFlashSupported(lens, state)
+        val aeModes = supportedAeModes()
+        runCatching {
+            if (!canFlash || state.flashState == FlashState.OFF) {
+                if (!isManualExposure) {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                }
+                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+            } else {
+                when (state.flashState) {
+                    FlashState.TORCH -> {
+                        if (!isManualExposure) {
+                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                        }
+                        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                    }
+                    FlashState.ON -> {
+                        if (isStillCapture) {
+                            if (isManualExposure) {
+                                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+                            } else if (aeModes.contains(CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)) {
+                                // Camera2 contract: FLASH_MODE_OFF when AE mode drives always-flash
+                                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+                                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                            } else {
+                                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                                builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+                            }
+                        } else {
+                            if (!isManualExposure) {
+                                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                            }
+                            builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                        }
+                    }
+                    FlashState.AUTO -> {
+                        if (!isManualExposure && aeModes.contains(CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)) {
+                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                        } else if (!isManualExposure) {
+                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                        }
+                        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                    }
+                    FlashState.OFF -> {
+                        if (!isManualExposure) {
+                            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                        }
+                        builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                    }
                 }
             }
         }
@@ -463,15 +557,81 @@ class CameraController(
         }
     }
 
-    /** Single or RAW+JPEG still capture. */
-    fun capturePhoto() {
+    /** Single, RAW+JPEG, or 3-second Live Photo capture with Samsung-safe AE precapture. */
+    fun capturePhoto(isBurst: Boolean = false) {
+        val state = viewModel.uiState.value
+        if (!isBurst && state.livePhotoEnabled && state.mode == CameraMode.PHOTO) {
+            captureLivePhoto()
+            return
+        }
         val device = cameraDevice ?: return
         val session = captureSession ?: return
         val lens = activeLens ?: return
         val jpegTarget = jpegReader?.surface ?: return
-        val state = viewModel.uiState.value
 
         viewModel.setCapturing(true)
+
+        val isManualExposure = state.mode == CameraMode.PRO &&
+            lens.supportsManualSensor &&
+            (!state.manual.autoIso || !state.manual.autoShutter)
+        val needsPrecapture = !isBurst &&
+            !isManualExposure &&
+            effectiveFlashSupported(lens, state) &&
+            (state.flashState == FlashState.ON || state.flashState == FlashState.AUTO)
+
+        val previewBuilder = previewRequestBuilder
+        if (needsPrecapture && previewBuilder != null && cameraHandler != null) {
+            val captured = AtomicBoolean(false)
+            val fallbackRunnable = Runnable {
+                if (captured.compareAndSet(false, true)) {
+                    executeStillCapture(device, session, lens, jpegTarget, state, isBurst = false)
+                }
+            }
+            val precaptureCb = object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: TotalCaptureResult
+                ) {
+                    val aeState = result.get(CaptureResult.CONTROL_AE_STATE)
+                    val ready = aeState == null ||
+                        aeState == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                        aeState == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED ||
+                        aeState == CaptureResult.CONTROL_AE_STATE_LOCKED
+                    if (ready && captured.compareAndSet(false, true)) {
+                        cameraHandler?.removeCallbacks(fallbackRunnable)
+                        executeStillCapture(device, session, lens, jpegTarget, state, isBurst = false)
+                    }
+                }
+            }
+
+            runCatching {
+                applyCommonRequestKeys(previewBuilder, lens, state, isStillCapture = true)
+                previewBuilder.set(
+                    CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,
+                    CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START
+                )
+                session.capture(previewBuilder.build(), precaptureCb, cameraHandler)
+                cameraHandler?.postDelayed(fallbackRunnable, 700L)
+            }.onFailure {
+                cameraHandler?.removeCallbacks(fallbackRunnable)
+                if (captured.compareAndSet(false, true)) {
+                    executeStillCapture(device, session, lens, jpegTarget, state, isBurst = false)
+                }
+            }
+        } else {
+            executeStillCapture(device, session, lens, jpegTarget, state, isBurst = isBurst)
+        }
+    }
+
+    private fun executeStillCapture(
+        device: CameraDevice,
+        session: CameraCaptureSession,
+        lens: CameraLensSpec,
+        jpegTarget: Surface,
+        state: CameraHudUiState,
+        isBurst: Boolean
+    ) {
         val captureBuilder = runCatching {
             device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
         }.getOrElse {
@@ -488,6 +648,10 @@ class CameraController(
         captureBuilder.set(CaptureRequest.JPEG_QUALITY, 96.toByte())
         captureBuilder.set(CaptureRequest.JPEG_ORIENTATION, lens.sensorOrientation)
 
+        if (!isBurst) {
+            soundPlayer.playShutter(state.soundEnabled)
+        }
+
         val callback = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(
                 session: CameraCaptureSession,
@@ -497,6 +661,9 @@ class CameraController(
                 lastCaptureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
                 pendingRawResult = result
                 tryWritePendingDng(lens)
+                if (!isBurst && (state.flashState == FlashState.ON || state.flashState == FlashState.AUTO)) {
+                    updateRepeatingRequest()
+                }
             }
 
             override fun onCaptureFailed(
@@ -523,7 +690,9 @@ class CameraController(
         ioScope.launch {
             var count = 0
             while (isBurstActive && count < 10) {
-                withContext(Dispatchers.Main) { capturePhoto() }
+                val soundOn = viewModel.uiState.value.soundEnabled
+                soundPlayer.playBurst(soundOn)
+                withContext(Dispatchers.Main) { capturePhoto(isBurst = true) }
                 count++
                 delay(180)
             }
@@ -569,10 +738,315 @@ class CameraController(
         }
     }
 
-    private fun saveJpegAsync(bytes: ByteArray, size: Size, lens: CameraLensSpec) {
+    /**
+     * Captures a 3-second Live Photo: still JPEG key frame + companion 3s MP4 clip
+     * saved to DCIM/KameraPro. Falls back cleanly to a 2-surface preview+record session
+     * with TextureView bitmap still capture if the HAL rejects 3 simultaneous outputs.
+     */
+    fun captureLivePhoto() {
+        if (isLivePhotoActive || mediaRecorder != null || isClosed) return
+        val device = cameraDevice ?: return
+        val lens = activeLens ?: return
+        val textureView = previewTextureView ?: return
+        val surfaceTexture = textureView.surfaceTexture ?: return
+        val state = viewModel.uiState.value
+
+        isLivePhotoActive = true
+        viewModel.setCapturing(true)
+        viewModel.setLivePhotoProgress(true, 0f)
+
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val mp4Name = "LIVE_$stamp.mp4"
+        val outFile = File(context.cacheDir, mp4Name)
+        liveOutputFile = outFile
+        pendingLiveClipName = mp4Name
+
+        val size = lens.videoSizes.firstOrNull { it.width <= 1920 && it.height <= 1080 } ?: Size(1280, 720)
+        val withAudio = state.micEnabled &&
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        stopAudioMeter()
+
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION") MediaRecorder()
+        }
+
+        val prepared = runCatching {
+            if (withAudio) {
+                recorder.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+            }
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setOutputFile(outFile.absolutePath)
+            recorder.setVideoEncodingBitRate(12_000_000)
+            recorder.setVideoFrameRate(30)
+            recorder.setVideoSize(size.width, size.height)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            if (withAudio) {
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            }
+            recorder.setMaxDuration(LIVE_PHOTO_DURATION_MS.toInt())
+            recorder.setOrientationHint(lens.sensorOrientation)
+            recorder.prepare()
+        }.isSuccess
+
+        if (!prepared) {
+            runCatching { recorder.release() }
+            outFile.delete()
+            liveOutputFile = null
+            pendingLiveClipName = null
+            isLivePhotoActive = false
+            viewModel.setLivePhotoProgress(false, 0f)
+            viewModel.showToast("Clip Live gagal disiapkan; mengambil foto biasa")
+            val session = captureSession
+            val jpegTarget = jpegReader?.surface
+            if (session != null && jpegTarget != null) {
+                executeStillCapture(device, session, lens, jpegTarget, state, isBurst = false)
+            } else {
+                viewModel.setCapturing(false)
+            }
+            return
+        }
+
+        liveRecorder = recorder
+        val jpegSurface = jpegReader?.surface
+        startLiveSession(
+            device = device,
+            lens = lens,
+            textureView = textureView,
+            surfaceTexture = surfaceTexture,
+            recorder = recorder,
+            jpegSurface = jpegSurface,
+            mp4Name = mp4Name,
+            stamp = stamp,
+            state = state
+        )
+    }
+
+    private fun startLiveSession(
+        device: CameraDevice,
+        lens: CameraLensSpec,
+        textureView: TextureView,
+        surfaceTexture: SurfaceTexture,
+        recorder: MediaRecorder,
+        jpegSurface: Surface?,
+        mp4Name: String,
+        stamp: String,
+        state: CameraHudUiState
+    ) {
+        val previewSurface = Surface(surfaceTexture)
+        val recordSurface = recorder.surface
+        val targets = if (jpegSurface != null) {
+            listOf(previewSurface, recordSurface, jpegSurface)
+        } else {
+            listOf(previewSurface, recordSurface)
+        }
+
+        val builder = runCatching {
+            device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(previewSurface)
+                addTarget(recordSurface)
+            }
+        }.getOrNull()
+
+        if (builder == null) {
+            previewSurface.release()
+            finishLivePhoto(save = false, mp4Name = mp4Name, restorePreview = true)
+            viewModel.showToast("Gagal membuat permintaan Foto Live")
+            return
+        }
+
+        applyCommonRequestKeys(builder, lens, state, isStillCapture = false)
+        previewRequestBuilder = builder
+
+        runCatching {
+            @Suppress("DEPRECATION")
+            device.createCaptureSession(
+                targets,
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        if (isClosed || liveRecorder !== recorder || cameraDevice !== device) {
+                            session.close()
+                            return
+                        }
+                        captureSession = session
+                        val started = runCatching {
+                            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+                            recorder.start()
+                        }.isSuccess
+                        if (!started) {
+                            finishLivePhoto(save = false, mp4Name = mp4Name, restorePreview = true)
+                            viewModel.showToast("Gagal memulai rekaman Foto Live")
+                            return
+                        }
+
+                        soundPlayer.playShutter(state.soundEnabled)
+
+                        if (jpegSurface != null) {
+                            val stillBuilder = runCatching {
+                                device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                    addTarget(jpegSurface)
+                                }
+                            }.getOrNull()
+                            if (stillBuilder != null) {
+                                applyCommonRequestKeys(stillBuilder, lens, state, isStillCapture = true)
+                                stillBuilder.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                                stillBuilder.set(CaptureRequest.JPEG_ORIENTATION, lens.sensorOrientation)
+                                runCatching {
+                                    session.capture(stillBuilder.build(), null, cameraHandler)
+                                }
+                            }
+                        } else {
+                            // 2-surface fallback: grab still key frame directly from preview
+                            captureLiveFallbackBitmap(textureView, lens, stamp, mp4Name)
+                        }
+
+                        livePhotoJob?.cancel()
+                        livePhotoJob = ioScope.launch {
+                            val startMs = android.os.SystemClock.elapsedRealtime()
+                            var elapsed = 0L
+                            while (isActive && !isClosed && isLivePhotoActive && elapsed < LIVE_PHOTO_DURATION_MS) {
+                                delay(80L)
+                                elapsed = android.os.SystemClock.elapsedRealtime() - startMs
+                                val progress = (elapsed.toFloat() / LIVE_PHOTO_DURATION_MS).coerceIn(0f, 1f)
+                                viewModel.setLivePhotoProgress(true, progress)
+                            }
+                            if (isLivePhotoActive) {
+                                withContext(Dispatchers.Main) {
+                                    finishLivePhoto(save = true, mp4Name = mp4Name, restorePreview = true)
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        session.close()
+                        if (jpegSurface != null && !isClosed && liveRecorder === recorder) {
+                            // Retry cleanly with 2-surface preview + record session
+                            startLiveSession(
+                                device = device,
+                                lens = lens,
+                                textureView = textureView,
+                                surfaceTexture = surfaceTexture,
+                                recorder = recorder,
+                                jpegSurface = null,
+                                mp4Name = mp4Name,
+                                stamp = stamp,
+                                state = state
+                            )
+                        } else {
+                            finishLivePhoto(save = false, mp4Name = mp4Name, restorePreview = true)
+                            viewModel.showToast("Sesi Foto Live gagal dikonfigurasi")
+                        }
+                    }
+
+                    override fun onClosed(session: CameraCaptureSession) {
+                        previewSurface.release()
+                    }
+                },
+                cameraHandler
+            )
+        }.onFailure {
+            previewSurface.release()
+            finishLivePhoto(save = false, mp4Name = mp4Name, restorePreview = true)
+            viewModel.showToast("Error Foto Live: ${it.message}")
+        }
+    }
+
+    private fun captureLiveFallbackBitmap(
+        textureView: TextureView,
+        lens: CameraLensSpec,
+        stamp: String,
+        mp4Name: String
+    ) {
         ioScope.launch {
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val fileName = "IMG_$stamp.jpg"
+            val bmp = runCatching {
+                withContext(Dispatchers.Main) { textureView.getBitmap() }
+            }.getOrNull() ?: return@launch
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+            val bytes = baos.toByteArray()
+            val size = Size(bmp.width, bmp.height)
+            bmp.recycle()
+            saveJpegBytesInternal(bytes, size, lens, "LIVE_$stamp.jpg", mp4Name)
+        }
+    }
+
+    private fun finishLivePhoto(save: Boolean, mp4Name: String, restorePreview: Boolean) {
+        val recorder = liveRecorder ?: return
+        liveRecorder = null
+        livePhotoJob?.cancel()
+        livePhotoJob = null
+        isLivePhotoActive = false
+        viewModel.setLivePhotoProgress(false, 0f)
+        viewModel.setCapturing(false)
+
+        runCatching { captureSession?.stopRepeating() }
+        val stoppedOk = save && runCatching { recorder.stop() }.isSuccess
+        runCatching { recorder.release() }
+
+        val file = liveOutputFile
+        liveOutputFile = null
+        pendingLiveClipName = null
+
+        if (file != null && stoppedOk && file.exists() && file.length() > 0L) {
+            ioScope.launch {
+                val resolver = context.contentResolver
+                var targetUri: Uri? = null
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.DISPLAY_NAME, mp4Name)
+                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                        put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/KameraPro")
+                        put(MediaStore.Video.Media.IS_PENDING, 1)
+                    }
+                    val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: error("MediaStore tidak dapat membuat clip Live")
+                    targetUri = uri
+                    val out = resolver.openOutputStream(uri) ?: error("Output stream clip Live null")
+                    out.use { stream -> file.inputStream().use { it.copyTo(stream) } }
+                    resolver.update(
+                        uri,
+                        ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) },
+                        null,
+                        null
+                    )
+                    viewModel.onLiveClipSaved(uri, mp4Name)
+                } catch (_: Exception) {
+                    targetUri?.let { runCatching { resolver.delete(it, null, null) } }
+                    viewModel.showToast("Gagal menyimpan clip Live 3 dtk")
+                } finally {
+                    file.delete()
+                }
+            }
+        } else {
+            file?.delete()
+            if (save) {
+                viewModel.showToast("Rekaman Foto Live terlalu singkat / gagal")
+            }
+        }
+
+        if (restorePreview && !isClosed) {
+            openCamera(viewModel.uiState.value.activeLens)
+        }
+    }
+
+    private fun saveJpegAsync(bytes: ByteArray, size: Size, lens: CameraLensSpec) {
+        val liveClip = pendingLiveClipName
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = if (liveClip != null) "LIVE_$stamp.jpg" else "IMG_$stamp.jpg"
+        saveJpegBytesInternal(bytes, size, lens, fileName, liveClip)
+    }
+
+    private fun saveJpegBytesInternal(
+        bytes: ByteArray,
+        size: Size,
+        lens: CameraLensSpec,
+        fileName: String,
+        liveClipName: String?
+    ) {
+        ioScope.launch {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -594,13 +1068,18 @@ class CameraController(
                     shutterSpeed = shutterStr,
                     aperture = lens.aperture?.let { "f/$it" } ?: "-",
                     fileSizeText = String.format("%.2f MB", bytes.size / (1024.0 * 1024.0)),
-                    format = viewModel.uiState.value.captureFormat.label
+                    format = if (liveClipName != null) "LIVE 3d (JPG+MP4)" else viewModel.uiState.value.captureFormat.label,
+                    livePhotoClipName = liveClipName
                 )
                 viewModel.onCaptureSaved(uri, exifData)
             } else {
                 viewModel.setCapturing(false)
             }
         }
+    }
+
+    companion object {
+        const val LIVE_PHOTO_DURATION_MS = 3_000L
     }
 
     /** Lightweight luma histogram & highlight clipping sampler via TextureView bitmap. */
@@ -839,6 +1318,11 @@ class CameraController(
     }
 
     fun closeCamera() {
+        livePhotoJob?.cancel()
+        livePhotoJob = null
+        if (liveRecorder != null) {
+            finishLivePhoto(save = false, mp4Name = "", restorePreview = false)
+        }
         runCatching { captureSession?.close() }
         captureSession = null
         runCatching { cameraDevice?.close() }

@@ -85,7 +85,8 @@ data class ExifInspectorData(
     val shutterSpeed: String,
     val aperture: String,
     val fileSizeText: String,
-    val format: String
+    val format: String,
+    val livePhotoClipName: String? = null
 )
 
 data class HistogramSnapshot(
@@ -125,6 +126,8 @@ data class CameraHudUiState(
     val lutPreset: LutPreset = LutPreset.NORMAL,
     val showLutTooltip: Boolean = false,
     val currentZoomRatio: Float = 1.0f,
+    val targetZoomRatio: Float = 1.0f,
+    val isPinching: Boolean = false,
     val activeZoomLabel: String = "1x Main",
     val activeLens: CameraLensSpec? = null,
     val discoveredSet: DiscoveredCameraSet? = null,
@@ -145,7 +148,16 @@ data class CameraHudUiState(
     val statusToast: String? = null,
     val previewSize: Size = Size(1440, 1080),
     val aiDslrPrompt: String = LocalDslrEnhancer.DEFAULT_PROMPT,
-    val aiDslrProcessing: Boolean = false
+    val aiDslrProcessing: Boolean = false,
+    val availableFilms: List<FilmPreset> = emptyList(),
+    val selectedFilmId: String? = null,
+    val availableFrames: List<FrameTemplate> = emptyList(),
+    val selectedFrameId: String? = null,
+    val assetFlags: AssetAvailabilityFlags = AssetAvailabilityFlags(),
+    val livePhotoEnabled: Boolean = false,
+    val isCapturingLivePhoto: Boolean = false,
+    val livePhotoProgress: Float = 0f,
+    val lastLiveVideoUri: Uri? = null
 )
 
 /**
@@ -169,13 +181,19 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
         val discovered = CameraCapabilityDiscovery.discover(application)
         val initialLens = discovered.backLenses.firstOrNull { it.role == LensRole.MAIN_WIDE }
             ?: discovered.backLenses.firstOrNull()
+        val catalog = CameraAssetLoader.loadCatalog(application)
         _uiState.update {
             it.copy(
                 discoveredSet = discovered,
                 activeLens = initialLens,
                 activeZoomLabel = initialLens?.displayLabel ?: "1x Main",
                 oisEnabled = initialLens?.supportsOis ?: false,
-                eisEnabled = initialLens?.supportsEis ?: false
+                eisEnabled = initialLens?.supportsEis ?: false,
+                availableFilms = catalog.films,
+                selectedFilmId = catalog.films.firstOrNull()?.id,
+                availableFrames = catalog.frames,
+                selectedFrameId = catalog.frames.firstOrNull()?.id,
+                assetFlags = catalog.flags
             )
         }
     }
@@ -241,25 +259,74 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun isFlashSupported(state: CameraHudUiState = _uiState.value): Boolean {
+        if (state.isFrontCamera) {
+            return state.activeLens?.supportsFlash == true
+        }
+        // Samsung S21 FE physical child camera IDs sometimes report FLASH_INFO_AVAILABLE=false
+        // even though the logical rear camera unit has a hardware LED flash.
+        return state.activeLens?.supportsFlash == true ||
+            state.discoveredSet?.backLenses?.any { it.supportsFlash } == true
+    }
+
     fun setMode(mode: CameraMode) {
-        _uiState.update { it.copy(mode = mode, focusPoint = null) }
+        _uiState.update { state ->
+            val syncedFlash = when {
+                !isFlashSupported(state) -> FlashState.OFF
+                mode == CameraMode.VIDEO && state.flashState != FlashState.TORCH -> FlashState.OFF
+                else -> state.flashState
+            }
+            val syncedLive = if (mode == CameraMode.PHOTO) state.livePhotoEnabled else false
+            state.copy(
+                mode = mode,
+                focusPoint = null,
+                flashState = syncedFlash,
+                livePhotoEnabled = syncedLive
+            )
+        }
+    }
+
+    fun toggleLivePhoto() {
+        _uiState.update { state ->
+            if (state.isCapturingLivePhoto || state.isRecording) return@update state
+            if (state.mode != CameraMode.PHOTO) {
+                return@update state.copy(
+                    livePhotoEnabled = false,
+                    statusToast = "LIVE 3 dtk khusus mode Foto"
+                )
+            }
+            val next = !state.livePhotoEnabled
+            state.copy(
+                livePhotoEnabled = next,
+                captureFormat = if (next) CaptureFormat.JPEG else state.captureFormat,
+                statusToast = if (next) "Foto Live 3 detik aktif" else "Foto Live nonaktif"
+            )
+        }
     }
 
     fun cycleFlash() {
         _uiState.update { state ->
-            val supportsFlash = state.activeLens?.supportsFlash ?: false
-            if (!supportsFlash) return@update state.copy(statusToast = "Flash tidak tersedia pada lensa ini")
+            if (!isFlashSupported(state)) {
+                return@update state.copy(
+                    flashState = FlashState.OFF,
+                    statusToast = if (state.isFrontCamera) {
+                        "Kamera depan tidak memiliki flash hardware"
+                    } else {
+                        "Flash tidak tersedia pada lensa ini"
+                    }
+                )
+            }
             val next = if (state.mode == CameraMode.VIDEO) {
                 if (state.flashState == FlashState.TORCH) FlashState.OFF else FlashState.TORCH
             } else {
                 when (state.flashState) {
                     FlashState.OFF -> FlashState.AUTO
                     FlashState.AUTO -> FlashState.ON
-                    FlashState.ON -> FlashState.OFF
+                    FlashState.ON -> FlashState.TORCH
                     FlashState.TORCH -> FlashState.OFF
                 }
             }
-            state.copy(flashState = next)
+            state.copy(flashState = next, statusToast = "Flash: ${next.labelId}")
         }
     }
 
@@ -332,15 +399,84 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun updateZoom(ratio: Float, label: String, backingLens: CameraLensSpec?) {
+    fun setTargetZoom(
+        ratio: Float,
+        label: String,
+        backingLens: CameraLensSpec?,
+        immediate: Boolean = false
+    ) {
         _uiState.update { state ->
             val nextLens = backingLens ?: state.activeLens
+            val minStop = state.discoveredSet?.zoomStops?.minOfOrNull { it.ratio } ?: 0.5f
+            val maxStop = (state.discoveredSet?.zoomStops?.maxOfOrNull { it.ratio } ?: 10f).coerceAtLeast(10f)
+            val clamped = ratio.coerceIn(minStop.coerceAtMost(1f), maxStop)
             val nextFormat = if (nextLens?.supportsRawSensor == true) state.captureFormat else CaptureFormat.JPEG
+            val syncedFlash = if (isFlashSupported(state.copy(activeLens = nextLens))) state.flashState else FlashState.OFF
             state.copy(
-                currentZoomRatio = ratio.coerceIn(0.5f, 10f),
+                targetZoomRatio = clamped,
+                currentZoomRatio = if (immediate) clamped else state.currentZoomRatio,
                 activeZoomLabel = label,
                 activeLens = nextLens,
-                captureFormat = nextFormat
+                captureFormat = nextFormat,
+                flashState = syncedFlash
+            )
+        }
+    }
+
+    /** Advances currentZoomRatio smoothly toward targetZoomRatio. Returns true if changed. */
+    fun stepZoomTowardTarget(alpha: Float = 0.28f): Boolean {
+        var changed = false
+        _uiState.update { state ->
+            val diff = state.targetZoomRatio - state.currentZoomRatio
+            if (abs(diff) < 0.005f) {
+                if (state.currentZoomRatio != state.targetZoomRatio) {
+                    changed = true
+                    state.copy(currentZoomRatio = state.targetZoomRatio)
+                } else {
+                    state
+                }
+            } else {
+                changed = true
+                val next = state.currentZoomRatio + diff * alpha.coerceIn(0.08f, 1f)
+                state.copy(currentZoomRatio = next)
+            }
+        }
+        return changed
+    }
+
+    fun setPinching(pinching: Boolean) {
+        _uiState.update { if (it.isPinching == pinching) it else it.copy(isPinching = pinching) }
+    }
+
+    fun updateZoom(ratio: Float, label: String, backingLens: CameraLensSpec?) {
+        setTargetZoom(ratio, label, backingLens, immediate = true)
+    }
+
+    fun cycleFilmPreset() {
+        _uiState.update { state ->
+            if (state.availableFilms.isEmpty()) return@update state
+            val idx = state.availableFilms.indexOfFirst { it.id == state.selectedFilmId }
+            val next = state.availableFilms[(idx + 1) % state.availableFilms.size]
+            state.copy(selectedFilmId = next.id, statusToast = "Film: ${next.name}")
+        }
+    }
+
+    fun cycleFrameTemplate() {
+        _uiState.update { state ->
+            if (state.availableFrames.isEmpty()) return@update state
+            val idx = state.availableFrames.indexOfFirst { it.id == state.selectedFrameId }
+            val next = state.availableFrames[(idx + 1) % state.availableFrames.size]
+            state.copy(selectedFrameId = next.id, statusToast = "Frame: ${next.displayName}")
+        }
+    }
+
+    fun updateAudioAssetAvailability(hasShutter: Boolean, hasBurst: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                assetFlags = state.assetFlags.copy(
+                    hasCustomShutterAudio = hasShutter,
+                    hasCustomBurstAudio = hasBurst
+                )
             )
         }
     }
@@ -353,12 +489,16 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
                 set?.backLenses?.firstOrNull { it.role == LensRole.MAIN_WIDE }
                     ?: set?.backLenses?.firstOrNull()
             }
+            val nextFlash = if (nextFront && lens?.supportsFlash != true) FlashState.OFF else state.flashState
             state.copy(
                 isFrontCamera = nextFront,
                 activeLens = lens,
                 currentZoomRatio = 1.0f,
+                targetZoomRatio = 1.0f,
+                isPinching = false,
                 activeZoomLabel = if (nextFront) "Depan" else (lens?.displayLabel ?: "1x Main"),
                 captureFormat = CaptureFormat.JPEG,
+                flashState = nextFlash,
                 focusPoint = null
             )
         }
@@ -397,6 +537,26 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setCountdown(seconds: Int?) = _uiState.update { it.copy(countdownSeconds = seconds) }
     fun setCapturing(capturing: Boolean) = _uiState.update { it.copy(isCapturing = capturing) }
+
+    fun setLivePhotoProgress(active: Boolean, progress: Float = 0f) {
+        _uiState.update {
+            it.copy(
+                isCapturingLivePhoto = active,
+                livePhotoProgress = progress.coerceIn(0f, 1f)
+            )
+        }
+    }
+
+    fun onLiveClipSaved(videoUri: Uri, fileName: String) {
+        _uiState.update { state ->
+            val updatedExif = state.lastCaptureExif?.copy(livePhotoClipName = fileName)
+            state.copy(
+                lastLiveVideoUri = videoUri,
+                lastCaptureExif = updatedExif,
+                statusToast = "Foto Live 3 dtk tersimpan ke Galeri"
+            )
+        }
+    }
 
     fun onCaptureSaved(uri: Uri, exif: ExifInspectorData) {
         _uiState.update {

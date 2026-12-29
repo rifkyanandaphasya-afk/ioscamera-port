@@ -15,9 +15,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -71,7 +72,26 @@ fun CameraScreen(
 ) {
     val view = LocalView.current
     val haptic = LocalHapticFeedback.current
-    var dragAccum by remember { mutableFloatStateOf(0f) }
+    val currentState by rememberUpdatedState(state)
+
+    // Smoothly interpolate currentZoomRatio toward targetZoomRatio (~60fps easing)
+    LaunchedEffect(state.targetZoomRatio) {
+        while (true) {
+            val live = viewModel.uiState.value
+            if (abs(live.targetZoomRatio - live.currentZoomRatio) <= 0.005f) {
+                if (live.currentZoomRatio != live.targetZoomRatio) {
+                    viewModel.stepZoomTowardTarget(alpha = 1f)
+                    controller.updateRepeatingRequest()
+                }
+                break
+            }
+            val changed = viewModel.stepZoomTowardTarget(alpha = 0.28f)
+            if (changed) {
+                controller.updateRepeatingRequest()
+            }
+            kotlinx.coroutines.delay(16L)
+        }
+    }
 
     // Re-trigger toast auto-dismiss
     LaunchedEffect(state.statusToast) {
@@ -85,54 +105,95 @@ fun CameraScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(AmoledBlack)
-            .pointerInput(state.mode) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragAccum = 0f },
-                    onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
-                    onDragEnd = {
-                        if (abs(dragAccum) > 120f) {
-                            val modes = CameraMode.entries
-                            val idx = modes.indexOf(state.mode)
-                            val nextIdx = if (dragAccum < 0) (idx + 1).coerceAtMost(modes.lastIndex)
-                            else (idx - 1).coerceAtLeast(0)
-                            if (nextIdx != idx) {
-                                viewModel.setMode(modes[nextIdx])
-                                controller.openCamera(state.activeLens)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        }
-                    }
-                )
-            }
     ) {
         if (!state.hasPermissions) {
             PermissionPrompt(onRequestPermissions = onRequestPermissions)
             return@Box
         }
 
-        // Full-bleed Viewfinder TextureView with non-destructive RenderEffect LUT preview
+        // Full-bleed Viewfinder TextureView with unified pinch-to-zoom + single-finger mode swipe
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
-                    detectTransformGestures { _, _, zoomChange, _ ->
-                        if (zoomChange != 1f) {
-                            val next = (state.currentZoomRatio * zoomChange).coerceIn(0.6f, 10f)
-                            val label = formatZoomBadge(next, state.discoveredSet?.zoomStops.orEmpty())
-                            viewModel.updateZoom(next, label, state.activeLens)
-                            controller.updateRepeatingRequest()
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        var prevX = firstDown.position.x
+                        var dragAccum = 0f
+                        var didPinch = false
+                        var pinchZoom = currentState.targetZoomRatio
+                        var tracking = true
+
+                        while (tracking) {
+                            val event = awaitPointerEvent()
+                            val activeChanges = event.changes
+                            val anyPressed = activeChanges.any { it.pressed }
+
+                            if (activeChanges.size >= 2) {
+                                if (!didPinch) {
+                                    didPinch = true
+                                    pinchZoom = currentState.targetZoomRatio
+                                    viewModel.setPinching(true)
+                                }
+                                val zoomChange = event.calculateZoom()
+                                if (!zoomChange.isNaN() && zoomChange != 1f) {
+                                    val stops = currentState.discoveredSet?.zoomStops.orEmpty()
+                                    val minZoom = (stops.minOfOrNull { it.ratio } ?: 0.6f).coerceAtMost(1f)
+                                    val maxZoom = (stops.maxOfOrNull { it.ratio } ?: 10f).coerceAtLeast(10f)
+                                    pinchZoom = (pinchZoom * zoomChange).coerceIn(minZoom, maxZoom)
+                                    val label = formatZoomBadge(pinchZoom, stops)
+                                    val matchingStop = stops.minByOrNull { abs(it.ratio - pinchZoom) }
+                                    val nextLens = if (matchingStop != null && abs(matchingStop.ratio - pinchZoom) < 0.08f) {
+                                        matchingStop.backingLens
+                                    } else {
+                                        currentState.activeLens
+                                    }
+                                    viewModel.setTargetZoom(pinchZoom, label, nextLens, immediate = false)
+                                }
+                                activeChanges.forEach { it.consume() }
+                            } else if (!didPinch && activeChanges.size == 1) {
+                                val single = activeChanges.first()
+                                if (single.pressed) {
+                                    val dx = single.position.x - prevX
+                                    dragAccum += dx
+                                    prevX = single.position.x
+                                    if (abs(dragAccum) > 24f) {
+                                        single.consume()
+                                    }
+                                }
+                            }
+
+                            if (!anyPressed) {
+                                tracking = false
+                            }
+                        }
+
+                        if (didPinch) {
+                            viewModel.setPinching(false)
+                        } else if (!currentState.isRecording && abs(dragAccum) > 120f) {
+                            val modes = CameraMode.entries
+                            val idx = modes.indexOf(currentState.mode)
+                            val nextIdx = if (dragAccum < 0) (idx + 1).coerceAtMost(modes.lastIndex)
+                            else (idx - 1).coerceAtLeast(0)
+                            if (nextIdx != idx) {
+                                viewModel.setMode(modes[nextIdx])
+                                controller.openCamera(currentState.activeLens)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                         }
                     }
                 }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { offset ->
+                            if (currentState.isPinching) return@detectTapGestures
                             val xf = offset.x / size.width.coerceAtLeast(1)
                             val yf = offset.y / size.height.coerceAtLeast(1)
                             viewModel.setFocusPoint(xf, yf, locked = false)
                             controller.triggerFocusAndMetering(xf, yf, lock = false)
                         },
                         onLongPress = { offset ->
+                            if (currentState.isPinching) return@detectTapGestures
                             val xf = offset.x / size.width.coerceAtLeast(1)
                             val yf = offset.y / size.height.coerceAtLeast(1)
                             viewModel.setFocusPoint(xf, yf, locked = true)
@@ -152,7 +213,10 @@ fun CameraScreen(
                                 controller.openCamera(state.activeLens)
                             }
                             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
-                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                controller.closeCamera()
+                                return true
+                            }
                             override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                         }
                         controller.attachTextureView(this)
@@ -194,15 +258,23 @@ fun CameraScreen(
         // Top HUD Bar (minimal, single row)
         TopHudBar(
             state = state,
+            flashSupported = viewModel.isFlashSupported(state),
             onCycleFlash = {
                 viewModel.cycleFlash()
-                controller.updateRepeatingRequest()
+                controller.updateRepeatingRequest(immediate = true)
             },
             onCycleTimer = viewModel::cycleTimer,
-            onCycleRatio = viewModel::cycleAspectRatio,
+            onCycleRatio = {
+                if (!state.isRecording && !state.isCapturingLivePhoto) {
+                    viewModel.cycleAspectRatio()
+                    controller.openCamera(viewModel.uiState.value.activeLens)
+                }
+            },
             onToggleRaw = {
-                viewModel.toggleCaptureFormat()
-                controller.openCamera(state.activeLens)
+                if (!state.isRecording && !state.isCapturingLivePhoto) {
+                    viewModel.toggleCaptureFormat()
+                    controller.openCamera(viewModel.uiState.value.activeLens)
+                }
             },
             onOpenSettings = { viewModel.toggleSettingsSheet(true) },
             modifier = Modifier
@@ -329,26 +401,61 @@ fun CameraScreen(
                     controller.updateRepeatingRequest()
                 },
                 onCycleLut = viewModel::cycleLutPreset,
+                onCycleFilm = viewModel::cycleFilmPreset,
+                onCycleFrame = viewModel::cycleFrameTemplate,
                 onToggleAudioMeter = viewModel::toggleAudioMeter,
+                onToggleLivePhoto = viewModel::toggleLivePhoto,
                 onOpenAiDslr = {
                     if (state.lastCaptureUri == null) {
-                        viewModel.showToast("Ambil foto dulu untuk diproses AI DSLR")
+                        viewModel.showToast("Ambil foto dulu untuk diproses DSLR lokal")
                     } else {
                         viewModel.toggleInspectorSheet(true)
                     }
                 }
             )
 
-            // Unified Optical/Digital Zoom Pill with haptic ticks on optical stops (0.6x, 1x, 3x)
+            // Live 3-second active indicator pill
+            AnimatedVisibility(visible = state.isCapturingLivePhoto, enter = fadeIn(), exit = fadeOut()) {
+                val remainSec = ((1f - state.livePhotoProgress) * 3f).coerceAtLeast(0f)
+                Surface(
+                    color = AccentAmber.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(50),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AccentAmber)
+                ) {
+                    Text(
+                        text = "● LIVE · ${String.format("%.1f", remainSec)} dtk",
+                        color = AccentAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Unified Optical/Digital Zoom Pill with smooth interpolation & haptic ticks
             ZoomStopPill(
                 stops = state.discoveredSet?.zoomStops.orEmpty(),
                 currentZoom = state.currentZoomRatio,
+                targetZoom = state.targetZoomRatio,
                 activeLabel = state.activeZoomLabel,
                 onSelectStop = { stop ->
-                    viewModel.updateZoom(stop.ratio, stop.detailLabel, stop.backingLens)
-                    controller.openCamera(stop.backingLens)
-                    if (stop.isOptical) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    if (!state.isRecording && !state.isCapturingLivePhoto) {
+                        val prevLens = state.activeLens
+                        val lensChanged = prevLens?.logicalCameraId != stop.backingLens.logicalCameraId ||
+                            prevLens.physicalCameraId != stop.backingLens.physicalCameraId
+                        viewModel.setTargetZoom(
+                            ratio = stop.ratio,
+                            label = stop.detailLabel,
+                            backingLens = stop.backingLens,
+                            immediate = false
+                        )
+                        if (lensChanged) {
+                            controller.openCamera(stop.backingLens)
+                        }
+                        if (stop.isOptical) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
                     }
                 }
             )
@@ -368,7 +475,7 @@ fun CameraScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (selected) AccentAmber.copy(alpha = 0.16f) else Color.Transparent)
-                            .clickable(enabled = !state.isRecording) {
+                            .clickable(enabled = !state.isRecording && !state.isCapturingLivePhoto) {
                                 viewModel.setMode(mode)
                                 controller.openCamera(state.activeLens)
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -418,15 +525,20 @@ fun CameraScreen(
                     )
                 }
 
-                // High-contrast Circular Shutter Button (long-press burst / video)
+                // High-contrast Circular Shutter Button (long-press burst / video / Live 3s progress)
                 Box(
                     modifier = Modifier
                         .size(76.dp)
                         .clip(CircleShape)
-                        .border(3.5.dp, Color.White, CircleShape)
-                        .pointerInput(state.mode, state.isRecording) {
+                        .border(
+                            width = 3.5.dp,
+                            color = if (state.isCapturingLivePhoto) AccentAmber.copy(alpha = 0.4f) else Color.White,
+                            shape = CircleShape
+                        )
+                        .pointerInput(state.mode, state.isRecording, state.isCapturingLivePhoto, state.livePhotoEnabled) {
                             detectTapGestures(
                                 onTap = {
+                                    if (state.isCapturingLivePhoto) return@detectTapGestures
                                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                                     if (state.mode == CameraMode.VIDEO) {
                                         controller.toggleVideoRecording()
@@ -435,6 +547,7 @@ fun CameraScreen(
                                     }
                                 },
                                 onLongPress = {
+                                    if (state.isCapturingLivePhoto || state.livePhotoEnabled) return@detectTapGestures
                                     if (state.mode == CameraMode.VIDEO) {
                                         controller.toggleVideoRecording()
                                     } else {
@@ -449,9 +562,26 @@ fun CameraScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    val innerColor = if (state.mode == CameraMode.VIDEO) RecordRed else Color.White
+                    if (state.isCapturingLivePhoto) {
+                        CircularProgressIndicator(
+                            progress = { state.livePhotoProgress },
+                            color = AccentAmber,
+                            trackColor = Color.Transparent,
+                            strokeWidth = 4.dp,
+                            modifier = Modifier.size(76.dp)
+                        )
+                    }
+                    val innerColor = when {
+                        state.mode == CameraMode.VIDEO -> RecordRed
+                        state.livePhotoEnabled && state.mode == CameraMode.PHOTO -> AccentAmber
+                        else -> Color.White
+                    }
                     val innerShape = if (state.isRecording) RoundedCornerShape(8.dp) else CircleShape
-                    val innerSize = if (state.isRecording) 30.dp else 60.dp
+                    val innerSize = when {
+                        state.isRecording -> 30.dp
+                        state.isCapturingLivePhoto -> 52.dp
+                        else -> 60.dp
+                    }
                     Box(
                         modifier = Modifier
                             .size(innerSize)
@@ -466,7 +596,7 @@ fun CameraScreen(
                         viewModel.flipCamera()
                         controller.openCamera(viewModel.uiState.value.activeLens)
                     },
-                    enabled = !state.isRecording,
+                    enabled = !state.isRecording && !state.isCapturingLivePhoto,
                     modifier = Modifier
                         .size(50.dp)
                         .clip(CircleShape)
@@ -519,6 +649,7 @@ fun CameraScreen(
 @Composable
 private fun TopHudBar(
     state: CameraHudUiState,
+    flashSupported: Boolean,
     onCycleFlash: () -> Unit,
     onCycleTimer: () -> Unit,
     onCycleRatio: () -> Unit,
@@ -536,10 +667,21 @@ private fun TopHudBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         IconButton(onClick = onCycleFlash, modifier = Modifier.size(38.dp)) {
+            val flashIcon = when (state.flashState) {
+                FlashState.OFF -> Icons.Rounded.FlashOff
+                FlashState.AUTO -> Icons.Rounded.FlashAuto
+                FlashState.ON -> Icons.Rounded.FlashOn
+                FlashState.TORCH -> Icons.Rounded.Highlight
+            }
+            val flashTint = when {
+                !flashSupported -> MutedText.copy(alpha = 0.45f)
+                state.flashState == FlashState.OFF -> Color.White
+                else -> AccentAmber
+            }
             Icon(
-                imageVector = if (state.flashState == FlashState.OFF) Icons.Rounded.FlashOff else Icons.Rounded.FlashOn,
-                contentDescription = "Flash",
-                tint = if (state.flashState == FlashState.OFF) Color.White else AccentAmber,
+                imageVector = flashIcon,
+                contentDescription = "Flash ${state.flashState.labelId}",
+                tint = flashTint,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -606,9 +748,14 @@ private fun FloatingQuickDock(
     onToggleNight: () -> Unit,
     onToggleStab: () -> Unit,
     onCycleLut: () -> Unit,
+    onCycleFilm: () -> Unit,
+    onCycleFrame: () -> Unit,
     onToggleAudioMeter: () -> Unit,
+    onToggleLivePhoto: () -> Unit,
     onOpenAiDslr: () -> Unit
 ) {
+    val activeFilm = state.availableFilms.firstOrNull { it.id == state.selectedFilmId }
+    val activeFrame = state.availableFrames.firstOrNull { it.id == state.selectedFrameId }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -616,13 +763,26 @@ private fun FloatingQuickDock(
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        DockChip("AI DSLR", state.aiDslrProcessing, onOpenAiDslr)
+        if (state.mode == CameraMode.PHOTO) {
+            DockChip(
+                label = if (state.livePhotoEnabled) "LIVE 3d ●" else "LIVE 3d",
+                active = state.livePhotoEnabled,
+                onClick = onToggleLivePhoto
+            )
+        }
+        DockChip("DSLR Lokal", state.aiDslrProcessing, onOpenAiDslr)
         DockChip("Grid: ${state.gridMode.labelId}", state.gridMode != GridMode.OFF, onCycleGrid)
         DockChip("Level", state.showLevel, onToggleLevel)
         DockChip("HDR", state.hdrEnabled, onToggleHdr)
         DockChip("Malam", state.nightEnabled, onToggleNight)
         DockChip("OIS/EIS", state.oisEnabled || state.eisEnabled, onToggleStab)
         DockChip("LUT: ${state.lutPreset.label}", state.lutPreset != LutPreset.NORMAL, onCycleLut)
+        if (activeFilm != null) {
+            DockChip("Film: ${activeFilm.name.take(14)}", !activeFilm.isFallback, onCycleFilm)
+        }
+        if (activeFrame != null) {
+            DockChip("Frame: ${activeFrame.displayName}", activeFrame.id != "none", onCycleFrame)
+        }
         if (state.mode == CameraMode.VIDEO) {
             DockChip("Audio dB", state.audioMeterEnabled, onToggleAudioMeter)
         }
@@ -656,12 +816,18 @@ private fun DockChip(label: String, active: Boolean, onClick: () -> Unit) {
 private fun ZoomStopPill(
     stops: List<ZoomStop>,
     currentZoom: Float,
+    targetZoom: Float,
     activeLabel: String,
     onSelectStop: (ZoomStop) -> Unit
 ) {
+    val liveBadge = if (abs(targetZoom - currentZoom) > 0.03f) {
+        "${String.format("%.1f", currentZoom)}x"
+    } else {
+        activeLabel
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = activeLabel,
+            text = liveBadge,
             color = AccentAmber,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
@@ -676,7 +842,7 @@ private fun ZoomStopPill(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             stops.forEach { stop ->
-                val selected = abs(currentZoom - stop.ratio) < 0.25f
+                val selected = abs(targetZoom - stop.ratio) < 0.25f
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -977,8 +1143,21 @@ private fun SettingsInfoSheetContent(state: CameraHudUiState, viewModel: CameraH
             Switch(checked = state.showHistogram, onCheckedChange = { viewModel.toggleHistogram() })
         }
 
+        val flags = state.assetFlags
+        InfoRow("Film JSON", if (flags.hasFilmsJson) "${flags.filmPresetCount} preset" else "Fallback bawaan")
+        InfoRow("Frame JSON", if (flags.frameJsonCount > 0) "${flags.frameJsonCount} template" else "Fallback bawaan")
+        InfoRow(
+            "Audio Shutter",
+            if (flags.hasCustomShutterAudio || flags.hasCustomBurstAudio) {
+                "S:${if (flags.hasCustomShutterAudio) "✓" else "✗"} B:${if (flags.hasCustomBurstAudio) "✓" else "✗"}"
+            } else {
+                "MediaActionSound"
+            }
+        )
+        InfoRow("Shader Glass", if (flags.hasGlassShaderAssets) "${flags.glassShaderFiles.size} file" else "Belum ada")
+
         Text(
-            "DSLR Lokal aktif 100% gratis & offline tanpa API key.",
+            "DSLR Lokal & adapter aset berjalan 100% gratis & offline tanpa API key.",
             color = MutedText,
             fontSize = 11.sp
         )
@@ -1012,6 +1191,9 @@ private fun ExifInspectorSheetContent(
         InfoRow("ISO / Shutter", "${exif.iso} · ${exif.shutterSpeed}")
         InfoRow("Bukaan", exif.aperture)
         InfoRow("Format / Ukuran", "${exif.format} · ${exif.fileSizeText}")
+        if (exif.livePhotoClipName != null) {
+            InfoRow("Clip Live (3 dtk)", exif.livePhotoClipName)
+        }
         Spacer(Modifier.height(4.dp))
         OutlinedTextField(
             value = aiPrompt,

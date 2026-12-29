@@ -43,6 +43,10 @@ class MainActivity : ComponentActivity() {
         }
 
         controller = CameraController(this, viewModel)
+        viewModel.updateAudioAssetAvailability(
+            hasShutter = controller.hasCustomShutterAudio(),
+            hasBurst = controller.hasCustomBurstAudio()
+        )
         checkPermissions()
 
         setContent {
@@ -71,6 +75,11 @@ class MainActivity : ComponentActivity() {
         viewModel.stopHorizonSensor()
         controller.stopBackgroundThread()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        controller.release()
+        super.onDestroy()
     }
 
     private fun hasCameraPermission(): Boolean {
