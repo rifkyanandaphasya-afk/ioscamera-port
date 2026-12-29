@@ -552,9 +552,12 @@ class CameraController(
                 val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 if (uri != null) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
-                        DngCreator(chars, res).use { creator ->
+                        val creator = DngCreator(chars, res)
+                        try {
                             creator.setOrientation(ExifInterface.ORIENTATION_NORMAL)
                             creator.writeImage(out, img)
+                        } finally {
+                            creator.close()
                         }
                     }
                     viewModel.showToast("DNG + JPEG tersimpan")

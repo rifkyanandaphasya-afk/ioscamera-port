@@ -417,7 +417,7 @@ object CameraCapabilityDiscovery {
         if (spec.supportsManualSensor) score += 6
         if (spec.supportsOis) score += 4
         if (spec.physicalCameraId != null) score += 3 // crisp physical routing inside logical camera
-        if (spec.jpegSizes.firstOrNull()?.let { it.width * it.height } ?: 0 >= 12_000_000) score += 2
+        if ((spec.jpegSizes.firstOrNull()?.let { it.width * it.height } ?: 0) >= 12_000_000) score += 2
         return score
     }
 

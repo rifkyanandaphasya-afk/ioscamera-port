@@ -456,13 +456,14 @@ class CameraHudViewModel(application: Application) : AndroidViewModel(applicatio
             )
             result.onSuccess { enhanced ->
                 val sizeKb = (enhanced.fileSizeBytes / 1024).coerceAtLeast(1)
-                val updatedExif = snapshot.lastCaptureExif?.copy(
+                val prevExif = snapshot.lastCaptureExif
+                val updatedExif = prevExif?.copy(
                     uri = enhanced.savedUri,
                     fileName = enhanced.fileName,
                     resolution = if (enhanced.width > 0 && enhanced.height > 0) {
                         "${enhanced.width}×${enhanced.height}"
                     } else {
-                        snapshot.lastCaptureExif.resolution
+                        prevExif.resolution
                     },
                     fileSizeText = "$sizeKb KB",
                     format = "AI DSLR (FLUX)"

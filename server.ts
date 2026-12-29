@@ -40,7 +40,12 @@ function readFalKey(): string {
     loadLocalEnvFile('.env');
   }
   const raw = process.env.FAL_KEY ?? '';
-  return raw.trim().replace(/^["']|["']$/g, '').trim();
+  return raw
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim()
+    .replace(/^Key\s+/i, '')
+    .trim();
 }
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -217,9 +222,11 @@ async function createApp() {
         if (!falRes.ok) {
           const upstreamMsg = extractErrorText(falJson, `HTTP ${falRes.status}`);
           if (falRes.status === 401 || falRes.status === 403) {
+            const formatHint = !falKey.includes(':')
+              ? ' Pastikan formatnya `key_id:key_secret` dari dashboard fal.ai (bukan kunci Gemini).'
+              : ' Pastikan key aktif, izin API cukup, atau saldo fal.ai mencukupi.';
             res.status(403).json({
-              error:
-                'FAL_KEY tidak valid atau tidak memiliki izin. Periksa panel Settings > Secrets.',
+              error: `FAL_KEY tidak valid atau ditolak fal.ai.${formatHint} (${upstreamMsg})`,
             });
             return;
           }
