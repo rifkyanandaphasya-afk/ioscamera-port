@@ -1,0 +1,1483 @@
+diff --git a/.github/workflows/build-apk.yml b/.github/workflows/build-apk.yml
+index 4c668f5..2be5a5c 100644
+--- a/.github/workflows/build-apk.yml
++++ b/.github/workflows/build-apk.yml
+@@ -6,6 +6,10 @@ on:
+     paths:
+       - 'android-s21fe/**'
+       - '.github/workflows/build-apk.yml'
++  pull_request:
++    paths:
++      - 'android-s21fe/**'
++      - '.github/workflows/build-apk.yml'
+   workflow_dispatch:
+ 
+ permissions:
+diff --git a/.github/workflows/check-web.yml b/.github/workflows/check-web.yml
+new file mode 100644
+index 0000000..e642da4
+--- /dev/null
++++ b/.github/workflows/check-web.yml
+@@ -0,0 +1,23 @@
++name: Check web camera
++
++on:
++  push:
++  pull_request:
++
++permissions:
++  contents: read
++
++jobs:
++  check-web:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-node@v4
++        with:
++          node-version: '22'
++      - uses: oven-sh/setup-bun@v2
++        with:
++          bun-version: '1.5.0'
++      - run: bun install --frozen-lockfile
++      - run: bun run lint
++      - run: bun run build
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..fa0c544
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,8 @@
++node_modules/
++dist/
++.gradle/
++build/
++local.properties
++.env
++.env.*
++!.env.example
+diff --git a/.gradle/8.7/checksums/checksums.lock b/.gradle/8.7/checksums/checksums.lock
+deleted file mode 100644
+index 2e4b158b414357562c9480d85f355cbed443b5e1..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 17
+UcmZRslb$Qf^k|M30|amZ047ocD*ylh
+
+diff --git a/.gradle/8.7/executionHistory/executionHistory.lock b/.gradle/8.7/executionHistory/executionHistory.lock
+deleted file mode 100644
+index 03842903a21f0c36b84a0996104dc2d893ee64b3..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 17
+UcmZSfUU;8NQBvgx0|aOT04M<iS^xk5
+
+diff --git a/.gradle/8.7/fileHashes/fileHashes.lock b/.gradle/8.7/fileHashes/fileHashes.lock
+deleted file mode 100644
+index d01d6e24f59394c08a071e1cd209c043c78564c0..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 17
+VcmZSn_P1=}qsigY3}C?Y4gf-Y1=Rom
+
+diff --git a/.gradle/buildOutputCleanup/buildOutputCleanup.lock b/.gradle/buildOutputCleanup/buildOutputCleanup.lock
+deleted file mode 100644
+index 0eba85706af22b655aeda33aaf6292ea7a7e9836..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 17
+TcmZRs6O6Clnib!~00Ex>D+~l<
+
+diff --git a/README.md b/README.md
+index 459a910..9688fa2 100644
+--- a/README.md
++++ b/README.md
+@@ -4,8 +4,8 @@ Web rewrite of the imported Android `ioscamera-port` app built with React, TypeS
+ 
+ ## Ported Features
+ - Live camera viewfinder via WebRTC (`getUserMedia`) with front/back camera switching and multi-input detection
+-- Shooting modes: `VIDEO`, `CINEMA`, `FOTO`, and `POTRET` (software radial bokeh)
+-- Aspect ratios (`4:3`, `16:9`, `1:1`) and video quality/FPS options (`HD·30`, `FHD·30`, `FHD·60`, `4K·30`, `4K·60`, `CINE·24`, `CINE·30`)
++- Shooting modes: `VIDEO`, `FOTO`, and `POTRET` (software radial bokeh)
++- Aspect ratios (`4:3`, `16:9`, `1:1`) and video quality/FPS options (`HD·30`, `FHD·30`, `FHD·60`, `4K·30`, `4K·60`)
+ - Flash / torch control, countdown timer (`0`, `3`, `10` s), rule-of-thirds grid overlay, and shutter/record sound effects (Web Audio API)
+ - Tap-to-focus ring, pinch-to-zoom / wheel zoom, smooth animated zoom bar, and freeze-frame transition on lens/mode switch
+ - Software image processing pipeline ported from Kotlin:
+@@ -15,12 +15,25 @@ Web rewrite of the imported Android `ioscamera-port` app built with React, TypeS
+   - `Steady`: gyroscope motion stabilization monitor (`DeviceMotionEvent`)
+   - `ESR`: software pixel-budget detail upscaler with matching blend ratios (`ESR-C` / `ESR-T`)
+ - `LIVE` Photo capture (still photo + companion motion clip)
+-- Real-time canvas LUT recording for `CINEMA` and toned `VIDEO` captures
++- Real-time canvas LUT recording for toned `VIDEO` captures
+ - `INFO` hardware/capability inspection dialog and built-in session gallery viewer (with download, Live Photo playback, and delete)
+ 
+-## Development
++## Development (web)
++
++Install Node.js 22+ and Bun 1.5+, then run:
++
+ ```bash
+-npm install
+-npm run dev
++bun install --frozen-lockfile
++bun run dev
+ ```
+-App runs on `http://0.0.0.0:3000`.
++
++Open `http://localhost:3000`. Browsers require a secure context for camera
++access; use HTTPS when opening the web app from another device on the network.
++
++```bash
++bun run lint
++bun run build
++bun run start  # serves the production build from dist/ (default port 3000)
++```
++
++The native Galaxy S21 FE project has separate [Android build instructions](android-s21fe/README.md).
+diff --git a/android-s21fe/README.md b/android-s21fe/README.md
+index f9e6b95..477a0fc 100644
+--- a/android-s21fe/README.md
++++ b/android-s21fe/README.md
+@@ -11,3 +11,6 @@ Proyek **Kotlin + Jetpack Compose + Camera2 API** — **100% gratis, offline, ta
+ ## Build APK
+ - **GitHub Actions**: otomatis jalan di tab **Actions** → download artifact `kamera-pro-s21fe-debug`.
+ - **Android Studio**: **File > Open** → pilih folder `android-s21fe` → **Build > Build APK(s)**.
++- **Terminal**: dengan JDK 17, Android SDK Platform 35, dan Gradle 8.9, jalankan `gradle assembleDebug` dari folder `android-s21fe`. APK hasil build ada di `android-s21fe/app/build/outputs/apk/debug/app-debug.apk` (relatif ke root repositori).
++
++APK lama di folder `app/` pada root repositori bukan hasil build dari sumber yang baru.
+diff --git a/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraController.kt b/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraController.kt
+index cf4b407..052bfc3 100644
+--- a/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraController.kt
++++ b/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraController.kt
+@@ -1,8 +1,10 @@
+ package com.kameralabs.s21fe
+ 
++import android.Manifest
+ import android.annotation.SuppressLint
+ import android.content.ContentValues
+ import android.content.Context
++import android.content.pm.PackageManager
+ import android.graphics.Bitmap
+ import android.graphics.ImageFormat
+ import android.graphics.Rect
+@@ -16,6 +18,7 @@ import android.net.Uri
+ import android.os.Build
+ import android.os.Handler
+ import android.os.HandlerThread
++import android.os.Looper
+ import android.provider.MediaStore
+ import android.util.Size
+ import android.view.Surface
+@@ -25,7 +28,6 @@ import kotlinx.coroutines.*
+ import java.io.File
+ import java.text.SimpleDateFormat
+ import java.util.*
+-import java.util.concurrent.Executor
+ import kotlin.math.log10
+ import kotlin.math.max
+ import kotlin.math.roundToInt
+@@ -47,7 +49,7 @@ class CameraController(
+ 
+     private var cameraThread: HandlerThread? = null
+     private var cameraHandler: Handler? = null
+-    private var cameraExecutor: Executor = Executor { cmd -> cameraHandler?.post(cmd) ?: cmd.run() }
++    private val mainHandler = Handler(Looper.getMainLooper())
+ 
+     private var cameraDevice: CameraDevice? = null
+     private var captureSession: CameraCaptureSession? = null
+@@ -60,6 +62,7 @@ class CameraController(
+     private var rawReader: ImageReader? = null
+     private var mediaRecorder: MediaRecorder? = null
+     private var videoOutputFile: File? = null
++    private var preparingVideo = false
+     private var recordingTimerJob: Job? = null
+     private var audioMeterJob: Job? = null
+     private var histogramJob: Job? = null
+@@ -67,7 +70,12 @@ class CameraController(
+     private var pendingRawImage: Image? = null
+     private var lastCaptureTimeNs: Long = 0L
+     private var isBurstActive = false
+-    private var isClosed = true
++    @Volatile private var isClosed = true
++    private var cameraGeneration = 0
++    private var sessionSpec: SessionSpec? = null
++
++    private data class SessionSpec(val cameraId: String, val physicalId: String?,
++        val isVideo: Boolean, val raw: Boolean, val aspect: AspectRatioOption)
+ 
+     fun attachTextureView(textureView: TextureView) {
+         previewTextureView = textureView
+@@ -98,22 +106,24 @@ class CameraController(
+     @SuppressLint("MissingPermission")
+     fun openCamera(lens: CameraLensSpec?) {
+         val state = viewModel.uiState.value
+-        if (!state.hasPermissions || isClosed) return
++        if (!state.hasPermissions || isClosed || mediaRecorder != null || preparingVideo) return
+         val textureView = previewTextureView ?: return
+         if (!textureView.isAvailable) return
+ 
+         val targetLens = lens ?: state.discoveredSet?.backLenses?.firstOrNull() ?: return
+-        val sameLogicalOpen = cameraDevice?.id == targetLens.logicalCameraId &&
+-            activeLens?.physicalCameraId == targetLens.physicalCameraId &&
+-            captureSession != null
+-
+-        if (sameLogicalOpen) {
++        val isVideo = state.mode == CameraMode.VIDEO
++        val nextSpec = SessionSpec(targetLens.logicalCameraId, targetLens.physicalCameraId,
++            isVideo, !isVideo && state.captureFormat == CaptureFormat.RAW_JPEG && targetLens.supportsRawSensor,
++            state.aspectRatio)
++        if (sessionSpec == nextSpec) {
+             activeLens = targetLens
+             updateRepeatingRequest()
+             return
+         }
+ 
+         closeCamera()
++        val generation = cameraGeneration
++        sessionSpec = nextSpec
+         activeLens = targetLens
+ 
+         val openId = resolveSafeOpenId(targetLens)
+@@ -121,23 +131,28 @@ class CameraController(
+ 
+         val callback = object : CameraDevice.StateCallback() {
+             override fun onOpened(device: CameraDevice) {
+-                if (isClosed) {
++                if (isClosed || cameraGeneration != generation) {
+                     device.close()
+                     return
+                 }
+                 cameraDevice = device
+-                createCaptureSession(device, targetLens, isVideo = state.mode == CameraMode.VIDEO)
++                runCatching { createCaptureSession(device, targetLens, isVideo, generation) }.onFailure {
++                    closeCamera()
++                    viewModel.showToast("Gagal menyiapkan kamera: ${it.message}")
++                }
+             }
+ 
+             override fun onDisconnected(device: CameraDevice) {
+                 device.close()
+-                cameraDevice = null
++                if (cameraGeneration != generation) return
++                closeCamera()
+                 viewModel.showToast("Kamera terputus oleh sistem")
+             }
+ 
+             override fun onError(device: CameraDevice, error: Int) {
+                 device.close()
+-                cameraDevice = null
++                if (cameraGeneration != generation) return
++                closeCamera()
+                 val reason = when (error) {
+                     ERROR_CAMERA_IN_USE -> "Kamera sedang dipakai aplikasi lain"
+                     ERROR_MAX_CAMERAS_IN_USE -> "Batas maksimum kamera tercapai"
+@@ -149,22 +164,13 @@ class CameraController(
+         }
+ 
+         try {
+-            cameraManager.openCamera(openId, callback, cameraHandler)
++            cameraManager.openCamera(openId, callback, mainHandler)
+         } catch (e: SecurityException) {
++            sessionSpec = null
+             viewModel.showToast("Izin kamera ditolak")
+         } catch (e: Exception) {
+-            // Samsung vendor fallback: retry logical default ID if physical standalone ID was blocked
+-            val fallbackId = state.discoveredSet?.defaultBackLogicalId
+-            if (fallbackId != null && fallbackId != openId) {
+-                runCatching {
+-                    activeCharacteristics = cameraManager.getCameraCharacteristics(fallbackId)
+-                    cameraManager.openCamera(fallbackId, callback, cameraHandler)
+-                }.onFailure {
+-                    viewModel.showToast("Gagal membuka kamera: ${it.message}")
+-                }
+-            } else {
+-                viewModel.showToast("Gagal membuka kamera: ${e.message}")
+-            }
++            sessionSpec = null
++            viewModel.showToast("Gagal membuka kamera: ${e.message}")
+         }
+     }
+ 
+@@ -177,12 +183,19 @@ class CameraController(
+     private fun createCaptureSession(
+         device: CameraDevice,
+         lens: CameraLensSpec,
+-        isVideo: Boolean
++        isVideo: Boolean,
++        generation: Int
+     ) {
+         val textureView = previewTextureView ?: return
+         val surfaceTexture = textureView.surfaceTexture ?: return
++        val previewSizes = runCatching {
++            val chars = lens.physicalCameraId?.let { cameraManager.getCameraCharacteristics(it) }
++                ?: activeCharacteristics
++            chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
++                ?.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
++        }.getOrDefault(emptyList())
+         val previewSize = chooseOptimalSize(
+-            lens.jpegSizes.ifEmpty { listOf(Size(1920, 1080)) },
++            previewSizes.ifEmpty { lens.jpegSizes },
+             textureView.width.coerceAtLeast(1080),
+             textureView.height.coerceAtLeast(1440),
+             viewModel.uiState.value.aspectRatio
+@@ -201,24 +214,29 @@ class CameraController(
+         targets += previewSurface
+ 
+         val state = viewModel.uiState.value
+-        val captureSize = lens.jpegSizes.firstOrNull() ?: previewSize
+-
+         jpegReader?.close()
+-        jpegReader = ImageReader.newInstance(captureSize.width, captureSize.height, ImageFormat.JPEG, 3).apply {
+-            setOnImageAvailableListener({ reader ->
+-                val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+-                val bytes = ByteArray(img.planes[0].buffer.remaining())
+-                img.planes[0].buffer.get(bytes)
+-                img.close()
+-                saveJpegAsync(bytes, captureSize, lens)
+-            }, cameraHandler)
+-        }
+-        val jpegConfig = OutputConfiguration(jpegReader!!.surface)
+-        if (lens.physicalCameraId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+-            runCatching { jpegConfig.setPhysicalCameraId(lens.physicalCameraId) }
++        jpegReader = null
++        if (!isVideo) {
++            val captureSize = lens.jpegSizes.firstOrNull() ?: previewSize
++
++            jpegReader = ImageReader.newInstance(captureSize.width, captureSize.height, ImageFormat.JPEG, 3).apply {
++                setOnImageAvailableListener({ reader ->
++                    val image = runCatching { reader.acquireLatestImage() }.getOrNull()
++                        ?: return@setOnImageAvailableListener
++                    val bytes = image.use { frame ->
++                        val buffer = frame.planes[0].buffer
++                        ByteArray(buffer.remaining()).also { buffer.get(it) }
++                    }
++                    saveJpegAsync(bytes, captureSize, lens)
++                }, cameraHandler)
++            }
++            val jpegConfig = OutputConfiguration(jpegReader!!.surface)
++            if (lens.physicalCameraId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++                runCatching { jpegConfig.setPhysicalCameraId(lens.physicalCameraId) }
++            }
++            outputConfigs += jpegConfig
++            targets += jpegReader!!.surface
+         }
+-        outputConfigs += jpegConfig
+-        targets += jpegReader!!.surface
+ 
+         rawReader?.close()
+         rawReader = null
+@@ -244,7 +262,10 @@ class CameraController(
+ 
+         val sessionCallback = object : CameraCaptureSession.StateCallback() {
+             override fun onConfigured(session: CameraCaptureSession) {
+-                if (cameraDevice == null || isClosed) return
++                if (cameraDevice !== device || isClosed || cameraGeneration != generation) {
++                    session.close()
++                    return
++                }
+                 captureSession = session
+                 val template = if (isVideo) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
+                 previewRequestBuilder = runCatching {
+@@ -255,7 +276,14 @@ class CameraController(
+             }
+ 
+             override fun onConfigureFailed(session: CameraCaptureSession) {
+-                viewModel.showToast("Konfigurasi sesi kamera gagal; mencoba mode dasar")
++                session.close()
++                if (cameraGeneration != generation) return
++                sessionSpec = null
++                viewModel.showToast("Konfigurasi sesi kamera gagal")
++            }
++
++            override fun onClosed(session: CameraCaptureSession) {
++                previewSurface.release()
+             }
+         }
+ 
+@@ -264,15 +292,18 @@ class CameraController(
+                 val config = SessionConfiguration(
+                     SessionConfiguration.SESSION_REGULAR,
+                     outputConfigs,
+-                    cameraExecutor,
++                    context.mainExecutor,
+                     sessionCallback
+                 )
+                 device.createCaptureSession(config)
+             } else {
+                 @Suppress("DEPRECATION")
+-                device.createCaptureSession(targets, sessionCallback, cameraHandler)
++                device.createCaptureSession(targets, sessionCallback, mainHandler)
+             }
+         } catch (e: Exception) {
++            previewSurface.release()
++            if (cameraGeneration != generation) return
++            sessionSpec = null
+             viewModel.showToast("Sesi kamera gagal: ${e.message}")
+         }
+     }
+@@ -654,7 +685,9 @@ class CameraController(
+     /** Real-time AudioRecord dB meter during VIDEO mode. */
+     @SuppressLint("MissingPermission")
+     fun startAudioMeter() {
+-        if (audioMeterJob != null) return
++        if (audioMeterJob?.isActive == true || preparingVideo || mediaRecorder != null ||
++            !viewModel.uiState.value.micEnabled ||
++            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+         audioMeterJob = ioScope.launch {
+             val sampleRate = 44100
+             val bufSize = AudioRecord.getMinBufferSize(
+@@ -708,8 +741,17 @@ class CameraController(
+     fun toggleVideoRecording() {
+         if (viewModel.uiState.value.isRecording) {
+             stopVideoRecording()
+-        } else {
+-            startVideoRecording()
++        } else if (mediaRecorder == null && !preparingVideo && captureSession != null) {
++            val meter = audioMeterJob
++            val generation = cameraGeneration
++            preparingVideo = true
++            stopAudioMeter()
++            ioScope.launch(Dispatchers.Main.immediate) {
++                meter?.join()
++                if (cameraGeneration != generation || isClosed) return@launch
++                preparingVideo = false
++                if (viewModel.uiState.value.mode == CameraMode.VIDEO) startVideoRecording()
++            }
+         }
+     }
+ 
+@@ -729,8 +771,10 @@ class CameraController(
+             @Suppress("DEPRECATION") MediaRecorder()
+         }
+ 
++        val withAudio = viewModel.uiState.value.micEnabled &&
++            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+         runCatching {
+-            if (viewModel.uiState.value.micEnabled) {
++            if (withAudio) {
+                 recorder.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+             }
+             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+@@ -740,87 +784,137 @@ class CameraController(
+             recorder.setVideoFrameRate(30)
+             recorder.setVideoSize(size.width, size.height)
+             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+-            if (viewModel.uiState.value.micEnabled) {
++            if (withAudio) {
+                 recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+             }
+             recorder.setOrientationHint(lens.sensorOrientation)
+             recorder.prepare()
+         }.onFailure {
+-            recorder.release()
++            runCatching { recorder.release() }
++            videoOutputFile = null
++            outFile.delete()
++            startAudioMeter()
+             viewModel.showToast("Gagal menyiapkan perekaman video")
+             return
+         }
+ 
+         mediaRecorder = recorder
+         val previewSurface = Surface(surfaceTexture)
+-        val recordSurface = recorder.surface
+-
+-        val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+-            addTarget(previewSurface)
+-            addTarget(recordSurface)
++        fun failRecording() {
++            if (mediaRecorder !== recorder) return
++            stopVideoRecording(restorePreview = true, save = false)
++            viewModel.showToast("Sesi rekam video gagal")
+         }
+-        applyCommonRequestKeys(builder, lens, viewModel.uiState.value, isStillCapture = false)
+-        previewRequestBuilder = builder
+ 
+         runCatching {
++            val recordSurface = recorder.surface
++            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
++                addTarget(previewSurface)
++                addTarget(recordSurface)
++            }
++            applyCommonRequestKeys(builder, lens, viewModel.uiState.value, isStillCapture = false)
+             @Suppress("DEPRECATION")
+             device.createCaptureSession(
+                 listOf(previewSurface, recordSurface),
+                 object : CameraCaptureSession.StateCallback() {
+                     override fun onConfigured(session: CameraCaptureSession) {
++                        if (isClosed || cameraDevice !== device || mediaRecorder !== recorder) {
++                            session.close()
++                            return
++                        }
+                         captureSession = session
+-                        session.setRepeatingRequest(builder.build(), null, cameraHandler)
+-                        recorder.start()
++                        previewRequestBuilder = builder
++                        runCatching {
++                            session.setRepeatingRequest(builder.build(), null, cameraHandler)
++                            recorder.start()
++                        }.onFailure {
++                            failRecording()
++                            return
++                        }
+                         viewModel.setRecordingState(true, 0L)
+-                        recordingTimerJob = ioScope.launch {
+-                            val start = System.currentTimeMillis()
++                        recordingTimerJob = ioScope.launch(Dispatchers.Main.immediate) {
++                            val start = android.os.SystemClock.elapsedRealtime()
+                             while (isActive) {
+-                                delay(500)
+-                                viewModel.setRecordingState(true, (System.currentTimeMillis() - start) / 1000L)
++                                delay(250)
++                                val elapsed = (android.os.SystemClock.elapsedRealtime() - start) / 1000L
++                                val peak = if (withAudio) runCatching { recorder.maxAmplitude }.getOrDefault(0) else 0
++                                val db = if (peak > 0) (20.0 * log10(peak / 32767.0)).toFloat() else -60f
++                                viewModel.updateAudioDb(db)
++                                if (mediaRecorder === recorder) viewModel.setRecordingState(true, elapsed)
+                             }
+                         }
+                     }
+ 
+                     override fun onConfigureFailed(session: CameraCaptureSession) {
+-                        viewModel.showToast("Sesi rekam video gagal")
++                        session.close()
++                        failRecording()
++                    }
++
++                    override fun onClosed(session: CameraCaptureSession) {
++                        previewSurface.release()
+                     }
+                 },
+-                cameraHandler
++                mainHandler
+             )
++        }.onFailure {
++            previewSurface.release()
++            failRecording()
+         }
+     }
+ 
+-    private fun stopVideoRecording() {
++    private fun stopVideoRecording(restorePreview: Boolean = true, save: Boolean = true) {
++        val recorder = mediaRecorder ?: return
++        mediaRecorder = null
+         recordingTimerJob?.cancel()
+         recordingTimerJob = null
+-        val rec = mediaRecorder
+-        mediaRecorder = null
+         viewModel.setRecordingState(false, 0L)
+-
+-        runCatching { rec?.stop() }
+-        rec?.release()
++        viewModel.updateAudioDb(-60f)
++        runCatching { captureSession?.stopRepeating() }
++        val completed = save && runCatching { recorder.stop() }.isSuccess
++        runCatching { recorder.release() }
+ 
+         val file = videoOutputFile
+-        if (file != null && file.exists() && file.length() > 0L) {
++        videoOutputFile = null
++        if (file != null && completed && file.length() > 0L) {
+             ioScope.launch {
+-                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+-                val values = ContentValues().apply {
+-                    put(MediaStore.Video.Media.DISPLAY_NAME, "VID_$stamp.mp4")
+-                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+-                    put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/KameraPro")
+-                }
+-                val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+-                if (uri != null) {
+-                    context.contentResolver.openOutputStream(uri)?.use { out ->
+-                        file.inputStream().use { it.copyTo(out) }
++                val resolver = context.contentResolver
++                var uri: Uri? = null
++                try {
++                    val values = ContentValues().apply {
++                        put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
++                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
++                        put(MediaStore.Video.Media.RELATIVE_PATH, "DCIM/KameraPro")
++                        put(MediaStore.Video.Media.IS_PENDING, 1)
+                     }
++                    val target = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
++                        ?: error("MediaStore tidak dapat membuat video")
++                    uri = target
++                    val output = resolver.openOutputStream(target) ?: error("Video tidak dapat ditulis")
++                    output.use { out -> file.inputStream().use { it.copyTo(out) } }
++                    val updated = resolver.update(target, ContentValues().apply {
++                        put(MediaStore.Video.Media.IS_PENDING, 0)
++                    }, null, null)
++                    check(updated == 1) { "Video tidak dapat dipublikasikan ke Galeri" }
+                     viewModel.showToast("Video tersimpan ke Galeri")
++                } catch (_: Exception) {
++                    uri?.let { runCatching { resolver.delete(it, null, null) } }
++                    viewModel.showToast("Gagal menyimpan video ke Galeri")
++                } finally {
++                    file.delete()
+                 }
+-                file.delete()
++            }
++        } else {
++            file?.delete()
++            if (save && restorePreview) viewModel.showToast("Rekaman video gagal diselesaikan")
++        }
++
++        if (restorePreview && !isClosed) {
++            sessionSpec = null
++            val generation = cameraGeneration
++            ioScope.launch(Dispatchers.Main.immediate) {
++                if (cameraGeneration == generation) openCamera(viewModel.uiState.value.activeLens)
+             }
+         }
+-        // Re-open standard preview session cleanly
+-        openCamera(activeLens)
+     }
+ 
+     private fun chooseOptimalSize(
+@@ -839,15 +933,23 @@ class CameraController(
+     }
+ 
+     fun closeCamera() {
++        cameraGeneration++
++        sessionSpec = null
++        preparingVideo = false
++        stopAudioMeter()
++        stopBurstCapture()
++        previewRequestBuilder = null
++        if (mediaRecorder != null) stopVideoRecording(restorePreview = false)
+         runCatching { captureSession?.close() }
+         captureSession = null
+         runCatching { cameraDevice?.close() }
+         cameraDevice = null
+         jpegReader?.close()
+         jpegReader = null
+-        rawReader?.close()
+-        rawReader = null
+         pendingRawImage?.close()
+         pendingRawImage = null
++        pendingRawResult = null
++        rawReader?.close()
++        rawReader = null
+     }
+ }
+diff --git a/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraScreen.kt b/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraScreen.kt
+index 973cdf1..3c9c5a1 100644
+--- a/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraScreen.kt
++++ b/android-s21fe/app/src/main/java/com/kameralabs/s21fe/CameraScreen.kt
+@@ -85,12 +85,12 @@ fun CameraScreen(
+         modifier = Modifier
+             .fillMaxSize()
+             .background(AmoledBlack)
+-            .pointerInput(state.mode) {
++            .pointerInput(state.mode, state.isRecording) {
+                 detectHorizontalDragGestures(
+                     onDragStart = { dragAccum = 0f },
+                     onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                     onDragEnd = {
+-                        if (abs(dragAccum) > 120f) {
++                        if (!state.isRecording && abs(dragAccum) > 120f) {
+                             val modes = CameraMode.entries
+                             val idx = modes.indexOf(state.mode)
+                             val nextIdx = if (dragAccum < 0) (idx + 1).coerceAtMost(modes.lastIndex)
+@@ -149,10 +149,13 @@ fun CameraScreen(
+                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                 controller.attachTextureView(this@apply)
+-                                controller.openCamera(state.activeLens)
++                                controller.openCamera(viewModel.uiState.value.activeLens)
+                             }
+                             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
+-                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
++                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
++                                controller.closeCamera()
++                                return true
++                            }
+                             override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                         }
+                         controller.attachTextureView(this)
+@@ -199,10 +202,17 @@ fun CameraScreen(
+                 controller.updateRepeatingRequest()
+             },
+             onCycleTimer = viewModel::cycleTimer,
+-            onCycleRatio = viewModel::cycleAspectRatio,
++            onCycleRatio = {
++                if (!state.isRecording) {
++                    viewModel.cycleAspectRatio()
++                    controller.openCamera(viewModel.uiState.value.activeLens)
++                }
++            },
+             onToggleRaw = {
+-                viewModel.toggleCaptureFormat()
+-                controller.openCamera(state.activeLens)
++                if (!state.isRecording) {
++                    viewModel.toggleCaptureFormat()
++                    controller.openCamera(viewModel.uiState.value.activeLens)
++                }
+             },
+             onOpenSettings = { viewModel.toggleSettingsSheet(true) },
+             modifier = Modifier
+@@ -345,10 +355,12 @@ fun CameraScreen(
+                 currentZoom = state.currentZoomRatio,
+                 activeLabel = state.activeZoomLabel,
+                 onSelectStop = { stop ->
+-                    viewModel.updateZoom(stop.ratio, stop.detailLabel, stop.backingLens)
+-                    controller.openCamera(stop.backingLens)
+-                    if (stop.isOptical) {
+-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
++                    if (!state.isRecording) {
++                        viewModel.updateZoom(stop.ratio, stop.detailLabel, stop.backingLens)
++                        controller.openCamera(stop.backingLens)
++                        if (stop.isOptical) {
++                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
++                        }
+                     }
+                 }
+             )
+diff --git a/bun.lock b/bun.lock
+index c8bf381..38ff8d2 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -5,8 +5,6 @@
+     "": {
+       "name": "ios-camera-web",
+       "dependencies": {
+-        "@google/genai": "^3.12.0",
+-        "@types/express": "^5.0.6",
+         "express": "^5.3.0",
+         "lucide-react": "^0.469.0",
+         "react": "^19.0.0",
+@@ -16,6 +14,7 @@
+       "devDependencies": {
+         "@eslint/js": "^9.17.0",
+         "@tailwindcss/vite": "^4.0.0",
++        "@types/express": "^5.0.6",
+         "@types/react": "^19.0.0",
+         "@types/react-dom": "^19.0.0",
+         "@vitejs/plugin-react": "^4.3.4",
+@@ -138,8 +137,6 @@
+ 
+     "@eslint/plugin-kit": ["@eslint/plugin-kit@0.4.1", "", { "dependencies": { "@eslint/core": "^0.17.0", "levn": "^0.4.1" } }, "sha512-43/qtrDUokr7LJqoF2c3+RInu/t4zfrpYdoSDfYyhg52rwLV6TnOvdG4fXm7IkSB3wErkcmJS9iEhjVtOSEjjA=="],
+ 
+-    "@google/genai": ["@google/genai@3.12.0", "", { "dependencies": { "google-auth-library": "^10.3.0", "p-retry": "^4.6.2", "protobufjs": "^7.6.5", "ws": "^8.21.0" }, "peerDependencies": { "@modelcontextprotocol/sdk": "^1.25.2" }, "optionalPeers": ["@modelcontextprotocol/sdk"] }, "sha512-q3R6b2ROsL2NBT+JJkYwGdLPgrdozU9JX7qZXBfjwKWX6M6+zLI7P37etxrbR9EIHOo9UR0+kVyrIrPUq/virg=="],
+-
+     "@humanfs/core": ["@humanfs/core@0.19.2", "", { "dependencies": { "@humanfs/types": "^0.15.0" } }, "sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA=="],
+ 
+     "@humanfs/node": ["@humanfs/node@0.16.8", "", { "dependencies": { "@humanfs/core": "^0.19.2", "@humanfs/types": "^0.15.0", "@humanwhocodes/retry": "^0.4.0" } }, "sha512-gE1eQNZ3R++kTzFUpdGlpmy8kDZD/MLyHqDwqjkVQI0JMdI1D51sy1H958PNXYkM2rAac7e5/CnIKZrHtPh3BQ=="],
+@@ -162,24 +159,6 @@
+ 
+     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
+ 
+-    "@protobufjs/aspromise": ["@protobufjs/aspromise@1.1.2", "", {}, "sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ=="],
+-
+-    "@protobufjs/base64": ["@protobufjs/base64@1.1.2", "", {}, "sha512-AZkcAA5vnN/v4PDqKyMR5lx7hZttPDgClv83E//FMNhR2TMcLUhfRUBHCmSl0oi9zMgDDqRUJkSxO3wm85+XLg=="],
+-
+-    "@protobufjs/codegen": ["@protobufjs/codegen@2.0.5", "", {}, "sha512-zgXFLzW3Ap33e6d0Wlj4MGIm6Ce8O89n/apUaGNB/jx+hw+ruWEp7EwGUshdLKVRCxZW12fp9r40E1mQrf/34g=="],
+-
+-    "@protobufjs/eventemitter": ["@protobufjs/eventemitter@1.1.1", "", {}, "sha512-vW1GmwMZNnL+gMRaovlh9yZX74kc+TTU3FObkkurpMaRtBfLP3ldjS9KQWlwZgraRE0+dheEEoAxdzcJQ8eXZg=="],
+-
+-    "@protobufjs/fetch": ["@protobufjs/fetch@1.1.1", "", { "dependencies": { "@protobufjs/aspromise": "^1.1.1" } }, "sha512-GpptLrs57adMSuHi3VNj0mAF8dwh36LMaYF6XyJ6JMWlVsc+t42tm1HSEDmOs3A8fC9yyeisgLhsTVQokOZ0zw=="],
+-
+-    "@protobufjs/float": ["@protobufjs/float@1.0.2", "", {}, "sha512-Ddb+kVXlXst9d+R9PfTIxh1EdNkgoRe5tOX6t01f1lYWOvJnSPDBlG241QLzcyPdoNTsblLUdujGSE4RzrTZGQ=="],
+-
+-    "@protobufjs/path": ["@protobufjs/path@1.1.2", "", {}, "sha512-6JOcJ5Tm08dOHAbdR3GrvP+yUUfkjG5ePsHYczMFLq3ZmMkAD98cDgcT2iA1lJ9NVwFd4tH/iSSoe44YWkltEA=="],
+-
+-    "@protobufjs/pool": ["@protobufjs/pool@1.1.0", "", {}, "sha512-0kELaGSIDBKvcgS4zkjz1PeddatrjYcmMWOlAuAPwAeccUrPHdUqo/J6LiymHHEiJT5NrF1UVwxY14f+fy4WQw=="],
+-
+-    "@protobufjs/utf8": ["@protobufjs/utf8@1.1.2", "", {}, "sha512-b1UQwcEZ4yCnMCD8DAL1VlbvBJE9/IX4FTIp7BG1xYpf29SLazLSrqUkj4w7Y5y7cCVP6E5tcqqcI0xemPkHug=="],
+-
+     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.0.0-beta.27", "", {}, "sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA=="],
+ 
+     "@rollup/rollup-android-arm-eabi": ["@rollup/rollup-android-arm-eabi@4.71.1", "", { "os": "android", "cpu": "arm" }, "sha512-fjrqCsxCK3mDnavo+hryrEbNpQFq2OzxPdYRPbJMnZ6462VKyv2Y+z8fWh/CZq+ET/vFmluDCRn8qkxt3ZpPUQ=="],
+@@ -296,8 +275,6 @@
+ 
+     "@types/react-dom": ["@types/react-dom@19.3.0", "", { "peerDependencies": { "@types/react": "^19.3.0" } }, "sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q=="],
+ 
+-    "@types/retry": ["@types/retry@0.12.0", "", {}, "sha512-wWKOClTTiizcZhXnPY4wikVAwmdYHp8q6DmC+EJUzAMsycb7HB32Kh9RN4+0gExjmPmZSAQjgURXIGATPegAvA=="],
+-
+     "@types/send": ["@types/send@1.2.1", "", { "dependencies": { "@types/node": "*" } }, "sha512-arsCikDvlU99zl1g69TcAB3mzZPpxgw0UQnaHeC1Nwb015xp8bknZv5rIfri9xTOcMuaVgvabfIRA7PSZVuZIQ=="],
+ 
+     "@types/serve-static": ["@types/serve-static@2.2.0", "", { "dependencies": { "@types/http-errors": "*", "@types/node": "*" } }, "sha512-8mam4H1NHLtu7nmtalF7eyBH14QyOASmcxHhSfEoRyr0nP/YdoesEtU+uSRvMe96TW/HPTtkoKqQLl53N7UXMQ=="],
+@@ -330,8 +307,6 @@
+ 
+     "acorn-jsx": ["acorn-jsx@5.3.2", "", { "peerDependencies": { "acorn": "^6.0.0 || ^7.0.0 || ^8.0.0" } }, "sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ=="],
+ 
+-    "agent-base": ["agent-base@7.1.4", "", {}, "sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ=="],
+-
+     "ajv": ["ajv@6.15.1", "", { "dependencies": { "fast-deep-equal": "^3.1.1", "fast-json-stable-stringify": "^2.0.0", "json-schema-traverse": "^0.4.1", "uri-js": "^4.2.2" } }, "sha512-mKs4JNcB+u0Oc33E0AWfBgLCy4SCWKhJHBgpwxem9SwAR4x7AOPWdz/3qhAOQdyNMDMgyE6TttQD7uacwzYj3w=="],
+ 
+     "ansi-styles": ["ansi-styles@4.3.0", "", { "dependencies": { "color-convert": "^2.0.1" } }, "sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg=="],
+@@ -344,20 +319,14 @@
+ 
+     "balanced-match": ["balanced-match@1.0.2", "", {}, "sha512-3oSeUO0TMV67hN1AmbXsK4yaqU7tjiHlbxRDZOpH0KW9+CeX4bRAaX0Anxt0tx2MrpRpWwQaPwIlISEJhYU5Pw=="],
+ 
+-    "base64-js": ["base64-js@1.5.1", "", {}, "sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA=="],
+-
+     "baseline-browser-mapping": ["baseline-browser-mapping@2.11.46", "", { "bin": { "baseline-browser-mapping": "dist/cli.cjs" } }, "sha512-Jk24mGVzPSBapc3c6BQYCfVl0utM/TSF2m45rv7N751py9N6Xyfu+gDyAXEUxxREstjLmpCgHq4ucYuQaP9BQQ=="],
+ 
+-    "bignumber.js": ["bignumber.js@9.3.1", "", {}, "sha512-Ko0uX15oIUS7wJ3Rb30Fs6SkVbLmPBAKdlm7q9+ak9bbIeFf0MwuBsQV6z7+X768/cHsfg+WlysDWJcmthjsjQ=="],
+-
+     "body-parser": ["body-parser@2.4.0", "", { "dependencies": { "bytes": "^3.1.2", "content-type": "^2.1.0", "debug": "^4.4.3", "http-errors": "^2.0.1", "iconv-lite": "^0.7.3", "on-finished": "^2.4.1", "qs": "^6.16.1", "raw-body": "^3.0.2", "type-is": "^2.1.0" } }, "sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ=="],
+ 
+     "brace-expansion": ["brace-expansion@1.1.22", "", { "dependencies": { "balanced-match": "^1.0.0", "concat-map": "0.0.1" } }, "sha512-CKLDTuSsN0+r1ThM0WkzzBI7dnPI6xEGfa/JnVYIK9JNBA1N1NyPwXVHor//NKD/y3sDxp764sZdLhFK7pH8XQ=="],
+ 
+     "browserslist": ["browserslist@4.30.0", "", { "dependencies": { "baseline-browser-mapping": "^2.11.45", "caniuse-lite": "^1.0.30001835", "electron-to-chromium": "^1.5.513", "node-releases": "^2.0.70", "update-browserslist-db": "^1.4.0" }, "bin": { "browserslist": "cli.js" } }, "sha512-t4ozzUM4hG9tl8A7aKwCVFmXBSbKDkYeduivsnuYQ50ZremInN4uYkxAq4AnwqLxOp03cC4cMf3Dl2VkCxOUEQ=="],
+ 
+-    "buffer-equal-constant-time": ["buffer-equal-constant-time@1.0.1", "", {}, "sha512-zRpUiDwd/xk6ADqPMATG8vc9VPrkck7T07OIx0gnjmJAnHnTVXNQG3vfvWNuiZIkwu9KrKdA1iJKfsfTVxE6NA=="],
+-
+     "bytes": ["bytes@3.1.2", "", {}, "sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg=="],
+ 
+     "call-bind-apply-helpers": ["call-bind-apply-helpers@1.0.2", "", { "dependencies": { "es-errors": "^1.3.0", "function-bind": "^1.1.2" } }, "sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ=="],
+@@ -390,8 +359,6 @@
+ 
+     "csstype": ["csstype@3.2.4", "", {}, "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="],
+ 
+-    "data-uri-to-buffer": ["data-uri-to-buffer@4.0.1", "", {}, "sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A=="],
+-
+     "debug": ["debug@4.4.3", "", { "dependencies": { "ms": "^2.1.3" }, "peerDependencies": { "supports-color": "*" }, "optionalPeers": ["supports-color"] }, "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA=="],
+ 
+     "deep-is": ["deep-is@0.1.4", "", {}, "sha512-oIPzksmTg4/MriiaYGO+okXDT7ztn/w3Eptv/+gSIdMdKsJo0u4CfYNFJPy+4SKMuCqGw2wxnA+URMg3t8a/bQ=="],
+@@ -402,8 +369,6 @@
+ 
+     "dunder-proto": ["dunder-proto@1.0.1", "", { "dependencies": { "call-bind-apply-helpers": "^1.0.1", "es-errors": "^1.3.0", "gopd": "^1.2.0" } }, "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A=="],
+ 
+-    "ecdsa-sig-formatter": ["ecdsa-sig-formatter@1.0.11", "", { "dependencies": { "safe-buffer": "^5.0.1" } }, "sha512-nagl3RYrbNv6kQkeJIpt6NJZy8twLB/2vtz6yN9Z4vRKHN4/QZJIEbqohALSgwKdnksuY3k5Addp5lg8sVoVcQ=="],
+-
+     "ee-first": ["ee-first@1.1.1", "", {}, "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow=="],
+ 
+     "electron-to-chromium": ["electron-to-chromium@1.5.515", "", {}, "sha512-WF3ablRiaduQgpJUG2CaaZE/mE9KoJJoe7vbcZ8SgxD1eo3iSEANlgo7UOl34qFxhsFjxq+/9AISR3ySEnrdqw=="],
+@@ -450,8 +415,6 @@
+ 
+     "express": ["express@5.3.0", "", { "dependencies": { "accepts": "^2.0.0", "body-parser": "^2.3.0", "content-disposition": "^2.0.1", "content-type": "^2.0.0", "cookie": "^0.7.1", "cookie-signature": "^1.2.1", "debug": "^4.4.0", "depd": "^2.0.0", "encodeurl": "^2.0.0", "escape-html": "^1.0.3", "etag": "^1.8.1", "finalhandler": "^2.1.0", "fresh": "^2.0.0", "http-errors": "^2.0.0", "merge-descriptors": "^2.0.0", "mime-types": "^3.0.0", "on-finished": "^2.4.1", "once": "^1.4.0", "parseurl": "^1.3.3", "proxy-addr": "^2.0.8", "qs": "^6.16.0", "range-parser": "^1.2.1", "router": "^2.2.0", "send": "^1.1.0", "serve-static": "^2.2.0", "statuses": "^2.0.1", "type-is": "^2.1.0", "vary": "^1.1.2" } }, "sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g=="],
+ 
+-    "extend": ["extend@3.0.2", "", {}, "sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g=="],
+-
+     "fast-deep-equal": ["fast-deep-equal@3.1.5", "", {}, "sha512-FtbypQDYF6ec2oKHa0VSv9i/6OLyorn5YhL0q72e4VVu8Inec6UaCbRBhvEVluXXr6JO3Y/612ajh9VnS1N2wQ=="],
+ 
+     "fast-json-stable-stringify": ["fast-json-stable-stringify@2.1.0", "", {}, "sha512-lhd/wF+Lk98HZoTCtlVraHtfh5XYijIjalXck7saUtuanSDyLMxnHhSXEDJqHxD7msR8D0uCmqlkwjCV8xvwHw=="],
+@@ -460,8 +423,6 @@
+ 
+     "fdir": ["fdir@6.5.0", "", { "peerDependencies": { "picomatch": "^3 || ^4" }, "optionalPeers": ["picomatch"] }, "sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg=="],
+ 
+-    "fetch-blob": ["fetch-blob@3.2.0", "", { "dependencies": { "node-domexception": "^1.0.0", "web-streams-polyfill": "^3.0.3" } }, "sha512-7yAQpD2UMJzLi1Dqv7qFYnPbaPx7ZfFK6PiIxQ4PfkGPyNyl2Ugx+a/umUonmKqjhM4DnfbMvdX6otXq83soQQ=="],
+-
+     "file-entry-cache": ["file-entry-cache@8.0.0", "", { "dependencies": { "flat-cache": "^4.0.0" } }, "sha512-XXTUwCvisa5oacNGRP9SfNtYBNAMi+RPwBFmblZEF7N7swHYQS6/Zfk7SRwx4D5j3CH211YNRco1DEMNVfZCnQ=="],
+ 
+     "finalhandler": ["finalhandler@2.1.1", "", { "dependencies": { "debug": "^4.4.0", "encodeurl": "^2.0.0", "escape-html": "^1.0.3", "on-finished": "^2.4.1", "parseurl": "^1.3.3", "statuses": "^2.0.1" } }, "sha512-S8KoZgRZN+a5rNwqTxlZZePjT/4cnm0ROV70LedRHZ0p8u9fRID0hJUZQpkKLzro8LfmC8sx23bY6tVNxv8pQA=="],
+@@ -472,8 +433,6 @@
+ 
+     "flatted": ["flatted@3.6.1", "", {}, "sha512-y+dSAAo8rcx1/R6Z3XbZkNN2bou7nx+EhemVqSpklBZdLCxJbtCG4WnuGXrDanpFht8umbN0+4BLlf8wtDoLhg=="],
+ 
+-    "formdata-polyfill": ["formdata-polyfill@4.0.10", "", { "dependencies": { "fetch-blob": "^3.1.2" } }, "sha512-buewHzMvYL29jdeQTVILecSaZKnt/RJWjoZCF5OW60Z67/GmSLBkOFM7qh1PI3zFNtJbaZL5eQu1vLfazOwj4g=="],
+-
+     "forwarded": ["forwarded@0.2.0", "", {}, "sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow=="],
+ 
+     "fresh": ["fresh@2.0.0", "", {}, "sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A=="],
+@@ -482,10 +441,6 @@
+ 
+     "function-bind": ["function-bind@1.1.2", "", {}, "sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA=="],
+ 
+-    "gaxios": ["gaxios@7.3.1", "", { "dependencies": { "extend": "^3.0.2", "https-proxy-agent": "^7.0.1", "node-fetch": "^3.3.2" } }, "sha512-kB3rzJV7d9juLZh8/56QTXCwQfxyhdOMdyYk1HdQKFtF8TJTDTZQJtixWIwXdE9Jji91mC41DUNpjleo4L4eAQ=="],
+-
+-    "gcp-metadata": ["gcp-metadata@8.1.2", "", { "dependencies": { "gaxios": "^7.0.0", "google-logging-utils": "^1.0.0", "json-bigint": "^1.0.0" } }, "sha512-zV/5HKTfCeKWnxG0Dmrw51hEWFGfcF2xiXqcA3+J90WDuP0SvoiSO5ORvcBsifmx/FoIjgQN3oNOGaQ5PhLFkg=="],
+-
+     "generator-function": ["generator-function@2.0.1", "", {}, "sha512-SFdFmIJi+ybC0vjlHN0ZGVGHc3lgE0DxPAT0djjVg+kjOnSqclqmj0KQ7ykTOLP6YxoqOvuAODGdcHJn+43q3g=="],
+ 
+     "gensync": ["gensync@1.0.0-beta.2", "", {}, "sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg=="],
+@@ -498,10 +453,6 @@
+ 
+     "globals": ["globals@14.0.0", "", {}, "sha512-oahGvuMGQlPw/ivIYBjVSrWAfWLBeku5tpPE2fOPLi+WHffIWbuh2tCjhyQhTBPMf5E9jDEH4FOmTYgYwbKwtQ=="],
+ 
+-    "google-auth-library": ["google-auth-library@10.9.1", "", { "dependencies": { "base64-js": "^1.3.0", "ecdsa-sig-formatter": "^1.0.11", "gaxios": "^7.1.4", "gcp-metadata": "8.1.2", "google-logging-utils": "1.1.3", "jws": "^4.0.0" } }, "sha512-i1ydyHrqcIxXkWh/uBmVkzCvIuq5yiK2ATndIe5XxKholrG/MTYP9xGYka4sQhrbIAgGjL2B6NOE7rFaiF3fXw=="],
+-
+-    "google-logging-utils": ["google-logging-utils@1.1.3", "", {}, "sha512-eAmLkjDjAFCVXg7A1unxHsLf961m6y17QFqXqAXGj/gVkKFrEICfStRfwUlGNfeCEjNRa32JEWOUTlYXPyyKvA=="],
+-
+     "gopd": ["gopd@1.2.0", "", {}, "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg=="],
+ 
+     "graceful-fs": ["graceful-fs@4.2.12", "", {}, "sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw=="],
+@@ -514,8 +465,6 @@
+ 
+     "http-errors": ["http-errors@2.0.1", "", { "dependencies": { "depd": "~2.0.0", "inherits": "~2.0.4", "setprototypeof": "~1.2.0", "statuses": "~2.0.2", "toidentifier": "~1.0.1" } }, "sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ=="],
+ 
+-    "https-proxy-agent": ["https-proxy-agent@7.0.7", "", { "dependencies": { "agent-base": "^7.1.2", "debug": "4" } }, "sha512-4dSsCwudKOIIbrSiIobseg/r+lweE7/fM6i7pfyi3XfWfESIDDy2J2hPD8WkrYpQdMSUVXoneLItp6yU0+9pLQ=="],
+-
+     "iconv-lite": ["iconv-lite@0.7.4", "", { "dependencies": { "safer-buffer": ">= 2.1.2 < 3.0.0" } }, "sha512-JIWRI772uq3lLY2dGXobofJrNapseScFiTWtnDpC4PP+QnoFjP6AFx0xgTofV5NWnK8U3ZxapTj7HV6jOumurA=="],
+ 
+     "ignore": ["ignore@5.3.2", "", {}, "sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g=="],
+@@ -544,8 +493,6 @@
+ 
+     "jsesc": ["jsesc@3.1.0", "", { "bin": { "jsesc": "bin/jsesc" } }, "sha512-/sM3dO2FOzXjKQhJuo0Q173wf2KOo8t4I8vHy6lF9poUp7bKT0/NHE8fPX23PwfhnykfqnC2xRxOnVw5XuGIaA=="],
+ 
+-    "json-bigint": ["json-bigint@1.0.0", "", { "dependencies": { "bignumber.js": "^9.0.0" } }, "sha512-SiPv/8VpZuWbvLSMtTDU8hEfrZWg/mH/nV/b4o0CYbSxu1UIQPLdwKOCIyLQX+VIPO5vrLX3i8qtqFyhdPSUSQ=="],
+-
+     "json-buffer": ["json-buffer@3.0.1", "", {}, "sha512-4bV5BfR2mqfQTJm+V5tPPdf+ZpuhiIvTuAB5g8kcrXOZpTT/QwwVRWBywX1ozr6lEuPdbHxwaJlm9G6mI2sfSQ=="],
+ 
+     "json-schema-traverse": ["json-schema-traverse@0.4.1", "", {}, "sha512-xbbCH5dCYU5T8LcEhhuh7HJ88HXuW3qsI3Y0zOZFKfZEHcpWiHU/Jxzk629Brsab/mMiHQti9wMP+845RPe3Vg=="],
+@@ -554,10 +501,6 @@
+ 
+     "json5": ["json5@2.2.3", "", { "bin": { "json5": "lib/cli.js" } }, "sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg=="],
+ 
+-    "jwa": ["jwa@2.0.2", "", { "dependencies": { "buffer-equal-constant-time": "^1.0.1", "ecdsa-sig-formatter": "1.0.11", "safe-buffer": "^5.0.1" } }, "sha512-mDU7wIfQ2BLa8FpQfK96Kj+yzTGklqQSVMv8lE4xxffUPtPU/IDPIAgvl+x8alQ0+/mqKmQYaQOHSB7WQO3HMg=="],
+-
+-    "jws": ["jws@4.0.1", "", { "dependencies": { "jwa": "^2.0.1", "safe-buffer": "^5.0.1" } }, "sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA=="],
+-
+     "keyv": ["keyv@4.5.4", "", { "dependencies": { "json-buffer": "3.0.1" } }, "sha512-oxVHkHR/EJf2CNXnWxRLW6mg7JyCCUcG0DtEGmL2ctUo1PNTin1PUil+r/+4r5MpVgC/fn1kjsx7mjSujKqIpw=="],
+ 
+     "levn": ["levn@0.4.1", "", { "dependencies": { "prelude-ls": "^1.2.1", "type-check": "~0.4.0" } }, "sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ=="],
+@@ -590,8 +533,6 @@
+ 
+     "lodash.merge": ["lodash.merge@4.6.2", "", {}, "sha512-0KpjqXRVvrYyCsX1swR/XTK0va6VQkQM6MNo7PqW77ByjAhoARA8EfrP1N4+KlKj8YS0ZUCtRT/YUuhyYDujIQ=="],
+ 
+-    "long": ["long@5.3.2", "", {}, "sha512-mNAgZ1GmyNhD7AuqnTG3/VQ26o760+ZYBPKjPvugO8+nLbYfX6TVpJPseBvopbdY+qpZ/lKUnmEc1LeZYS3QAA=="],
+-
+     "lru-cache": ["lru-cache@5.1.1", "", { "dependencies": { "yallist": "^3.0.2" } }, "sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w=="],
+ 
+     "lucide-react": ["lucide-react@0.469.0", "", { "peerDependencies": { "react": "^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0" } }, "sha512-28vvUnnKQ/dBwiCQtwJw7QauYnE7yd2Cyp4tTTJpvglX4EMpbflcdBgrgToX2j71B3YvugK/NH3BGUk+E/p/Fw=="],
+@@ -618,10 +559,6 @@
+ 
+     "negotiator": ["negotiator@1.1.0", "", { "dependencies": { "content-type": "^2.1.0" } }, "sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg=="],
+ 
+-    "node-domexception": ["node-domexception@1.0.0", "", {}, "sha512-/jKZoMpw0F8GRwl4/eLROPA3cfcXtLApP0QzLmUT/HuPCZWyB7IY9ZrMeKw2O/nFIqPQB3PVM9aYm0F312AXDQ=="],
+-
+-    "node-fetch": ["node-fetch@3.3.2", "", { "dependencies": { "data-uri-to-buffer": "^4.0.0", "fetch-blob": "^3.1.4", "formdata-polyfill": "^4.0.10" } }, "sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA=="],
+-
+     "node-releases": ["node-releases@2.0.71", "", {}, "sha512-cStaBkGexA4a3nKGgUOEwSMTmRkRtj6KQGFAPpa/erYWTA72Hkc63mAP1pAC+TA96cdXdGbX5mKDojzdqRR1Kg=="],
+ 
+     "object-inspect": ["object-inspect@1.14.0", "", {}, "sha512-IVgHNlp/jwQX271+Xzoq9LZNTWXxZK+cEOrGBOBxXNbn7fapnZ+Ts6TVMgNOuAezwG2wdtnMX97tTPK6VEnuOQ=="],
+@@ -636,8 +573,6 @@
+ 
+     "p-locate": ["p-locate@5.0.0", "", { "dependencies": { "p-limit": "^3.0.2" } }, "sha512-LaNjtRWUBY++zB5nE/NwcaoMylSPk+S+ZHNB1TzdbMJMny6dynpAGt7X/tl/QYq3TIeE6nxHppbo2LGymrG5Pw=="],
+ 
+-    "p-retry": ["p-retry@4.6.2", "", { "dependencies": { "@types/retry": "0.12.0", "retry": "^0.13.1" } }, "sha512-312Id396EbJdvRONlngUx0NydfrIQ5lsYu0znKVUzVvArzEIt08V1qhtyESbGVd1FGX7UKtiFp5uwKZdM8wIuQ=="],
+-
+     "parent-module": ["parent-module@1.0.1", "", { "dependencies": { "callsites": "^3.0.0" } }, "sha512-GQ2EWRpQV8/o+Aw8YqtfZZPfNRWZYkbidE9k5rpl/hC3vtHHBfGm2Ifi6qWV+coDGkrUKZAxE3Lot5kcsRlh+g=="],
+ 
+     "parseurl": ["parseurl@1.3.3", "", {}, "sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ=="],
+@@ -656,8 +591,6 @@
+ 
+     "prelude-ls": ["prelude-ls@1.2.1", "", {}, "sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g=="],
+ 
+-    "protobufjs": ["protobufjs@7.6.6", "", { "dependencies": { "@protobufjs/aspromise": "^1.1.2", "@protobufjs/base64": "^1.1.2", "@protobufjs/codegen": "^2.0.5", "@protobufjs/eventemitter": "^1.1.1", "@protobufjs/fetch": "^1.1.1", "@protobufjs/float": "^1.0.2", "@protobufjs/path": "^1.1.2", "@protobufjs/pool": "^1.1.0", "@protobufjs/utf8": "^1.1.1", "@types/node": ">=13.7.0", "long": "^5.3.2" }, "hasInstallScript": true }, "sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg=="],
+-
+     "proxy-addr": ["proxy-addr@2.0.8", "", { "dependencies": { "forwarded": "0.2.0", "ipaddr.js": "1.9.1" } }, "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ=="],
+ 
+     "punycode": ["punycode@2.3.1", "", {}, "sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg=="],
+@@ -676,14 +609,10 @@
+ 
+     "resolve-from": ["resolve-from@4.0.0", "", {}, "sha512-pb/MYmXstAkysRFx8piNI1tGFNQIFA3vkE3Gq4EuA1dF6gHp/+vgZqsCGJapvy8N3Q+4o7FwvquPJcnZ7RYy4g=="],
+ 
+-    "retry": ["retry@0.13.1", "", {}, "sha512-XQBQ3I8W1Cge0Seh+6gjj03LbmRFWuoszgK9ooCpwYIrhhoO80pfq4cUkU5DkknwfOfFteRwlZ56PYOGYyFWdg=="],
+-
+     "rollup": ["rollup@4.71.1", "", { "dependencies": { "@types/estree": "^1.0.11" }, "optionalDependencies": { "@rollup/rollup-android-arm-eabi": "4.71.1", "@rollup/rollup-android-arm64": "4.71.1", "@rollup/rollup-android-x64": "4.71.1", "@rollup/rollup-darwin-arm64": "4.71.1", "@rollup/rollup-darwin-x64": "4.71.1", "@rollup/rollup-freebsd-arm64": "4.71.1", "@rollup/rollup-freebsd-x64": "4.71.1", "@rollup/rollup-linux-arm-gnueabihf": "4.71.1", "@rollup/rollup-linux-arm-musleabihf": "4.71.1", "@rollup/rollup-linux-arm64-gnu": "4.71.1", "@rollup/rollup-linux-arm64-musl": "4.71.1", "@rollup/rollup-linux-loong64-gnu": "4.71.1", "@rollup/rollup-linux-loong64-musl": "4.71.1", "@rollup/rollup-linux-ppc64-gnu": "4.71.1", "@rollup/rollup-linux-ppc64-musl": "4.71.1", "@rollup/rollup-linux-riscv64-gnu": "4.71.1", "@rollup/rollup-linux-riscv64-musl": "4.71.1", "@rollup/rollup-linux-s390x-gnu": "4.71.1", "@rollup/rollup-linux-x64-gnu": "4.71.1", "@rollup/rollup-linux-x64-musl": "4.71.1", "@rollup/rollup-openbsd-x64": "4.71.1", "@rollup/rollup-openharmony-arm64": "4.71.1", "@rollup/rollup-win32-arm64-msvc": "4.71.1", "@rollup/rollup-win32-ia32-msvc": "4.71.1", "@rollup/rollup-win32-x64-gnu": "4.71.1", "@rollup/rollup-win32-x64-msvc": "4.71.1", "fsevents": "~2.3.2" }, "bin": { "rollup": "dist/bin/rollup" } }, "sha512-5Wu/klxqKQmw8Nm0fihfD8bLQjvHMxaqp1sfJlfWg1mMkKpHcvxeBte2r3Jl1H9Dedm+BheVRtF6Arfsy0+0AQ=="],
+ 
+     "router": ["router@2.3.0", "", { "dependencies": { "debug": "^4.4.0", "depd": "^2.0.0", "is-promise": "^4.0.0", "parseurl": "^1.3.3", "path-to-regexp": "^8.0.0" } }, "sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w=="],
+ 
+-    "safe-buffer": ["safe-buffer@5.2.1", "", {}, "sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ=="],
+-
+     "safer-buffer": ["safer-buffer@2.1.2", "", {}, "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg=="],
+ 
+     "scheduler": ["scheduler@0.28.0", "", {}, "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw=="],
+@@ -748,16 +677,12 @@
+ 
+     "vite": ["vite@6.4.6", "", { "dependencies": { "esbuild": "^0.25.0", "fdir": "^6.4.4", "picomatch": "^4.0.2", "postcss": "^8.5.3", "rollup": "^4.34.9", "tinyglobby": "^0.2.13" }, "optionalDependencies": { "fsevents": "~2.3.3" }, "peerDependencies": { "@types/node": "^18.0.0 || ^20.0.0 || >=22.0.0", "jiti": ">=1.21.0", "less": "*", "lightningcss": "^1.21.0", "sass": "*", "sass-embedded": "*", "stylus": "*", "sugarss": "*", "terser": "^5.16.0", "tsx": "^4.8.1", "yaml": "^2.4.2" }, "optionalPeers": ["@types/node", "jiti", "less", "lightningcss", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "yaml"], "bin": { "vite": "bin/vite.js" } }, "sha512-RtsraAwEG68idOA6iUOoIpOlcSKROnf815aIq9qHTSrDNpLoBrBa12suyfcEd8qn0xwOVQI1Yhm1GbmTjF600A=="],
+ 
+-    "web-streams-polyfill": ["web-streams-polyfill@3.3.3", "", {}, "sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw=="],
+-
+     "which": ["which@2.0.2", "", { "dependencies": { "isexe": "^2.0.0" }, "bin": { "node-which": "./bin/node-which" } }, "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA=="],
+ 
+     "word-wrap": ["word-wrap@1.2.5", "", {}, "sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA=="],
+ 
+     "wrappy": ["wrappy@1.0.2", "", {}, "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ=="],
+ 
+-    "ws": ["ws@8.23.4", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="],
+-
+     "yallist": ["yallist@3.1.1", "", {}, "sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g=="],
+ 
+     "yocto-queue": ["yocto-queue@0.1.0", "", {}, "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="],
+diff --git a/package.json b/package.json
+index 67db2f6..d888aa8 100644
+--- a/package.json
++++ b/package.json
+@@ -4,15 +4,13 @@
+   "version": "4.0.0",
+   "type": "module",
+   "scripts": {
+-    "dev": "tsx server.ts",
+-    "start": "node server.ts",
++    "dev": "tsx server.ts --dev",
++    "start": "tsx server.ts",
+     "build": "tsc --noEmit && vite build",
+     "lint": "eslint .",
+     "preview": "vite preview --host 0.0.0.0 --port 3000"
+   },
+   "dependencies": {
+-    "@google/genai": "^3.12.0",
+-    "@types/express": "^5.0.6",
+     "express": "^5.3.0",
+     "lucide-react": "^0.469.0",
+     "react": "^19.0.0",
+@@ -22,6 +20,7 @@
+   "devDependencies": {
+     "@eslint/js": "^9.17.0",
+     "@tailwindcss/vite": "^4.0.0",
++    "@types/express": "^5.0.6",
+     "@types/react": "^19.0.0",
+     "@types/react-dom": "^19.0.0",
+     "@vitejs/plugin-react": "^4.3.4",
+diff --git a/server.ts b/server.ts
+index 6581fef..f731cac 100644
+--- a/server.ts
++++ b/server.ts
+@@ -6,7 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
+ const __dirname = path.dirname(__filename);
+ 
+ const PORT = Number(process.env.PORT) || 3000;
+-const isProd = process.env.NODE_ENV === 'production';
++const isProd = process.env.NODE_ENV === 'production' || !process.argv.includes('--dev');
+ 
+ async function createApp() {
+   const app = express();
+diff --git a/src/components/CameraApp.tsx b/src/components/CameraApp.tsx
+index c0c1bfc..e83a54d 100644
+--- a/src/components/CameraApp.tsx
++++ b/src/components/CameraApp.tsx
+@@ -157,6 +157,7 @@ export const CameraApp: React.FC = () => {
+   // Capture / Recording / Status UI
+   const [streamReady, setStreamReady] = useState(false);
+   const [camError, setCamError] = useState<string | null>(null);
++  const [cameraRetry, setCameraRetry] = useState(0);
+   const [busy, setBusy] = useState(false);
+   const [busyLabel, setBusyLabel] = useState<string | null>(null);
+   const [countdown, setCountdown] = useState<number | null>(null);
+@@ -184,10 +185,8 @@ export const CameraApp: React.FC = () => {
+   const recTimerRef = useRef<number | null>(null);
+   const recRafRef = useRef<number | null>(null);
+   const recorderRef = useRef<MediaRecorder | null>(null);
+-  const recChunksRef = useRef<Blob[]>([]);
++  const disposeRecordingRef = useRef<(() => void) | null>(null);
+   const recCanvasRef = useRef<HTMLCanvasElement | null>(null);
+-  const recStartRef = useRef<number>(0);
+-  const recStartZoomRef = useRef<number>(1);
+   const recMirrorRef = useRef<boolean>(false);
+   const zoomRef = useRef<number>(1);
+   const aiPromptRef = useRef<string>(DEFAULT_AI_ENHANCE_PROMPT);
+@@ -231,6 +230,7 @@ export const CameraApp: React.FC = () => {
+       streamRef.current = null;
+     }
+     videoTrackRef.current = null;
++    if (videoRef.current) videoRef.current.srcObject = null;
+   }, []);
+ 
+   const addMediaItem = useCallback((item: MediaItem) => {
+@@ -252,16 +252,14 @@ export const CameraApp: React.FC = () => {
+       mon.stop();
+       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+       if (countdownTimerRef.current) window.clearInterval(countdownTimerRef.current);
+-      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+-      if (recRafRef.current) cancelAnimationFrame(recRafRef.current);
+-      stopStream();
++      disposeRecordingRef.current?.();
+       mediaItemsRef.current.forEach((it) => {
+         URL.revokeObjectURL(it.url);
+         if (it.originalUrl) URL.revokeObjectURL(it.originalUrl);
+         if (it.liveVideoUrl) URL.revokeObjectURL(it.liveVideoUrl);
+       });
+     };
+-  }, [stopStream]);
++  }, []);
+ 
+   // Apply zoom smoothly (hardware zoom when available + software preview transform fallback)
+   const applyZoomValue = useCallback(
+@@ -284,10 +282,11 @@ export const CameraApp: React.FC = () => {
+   );
+ 
+   // Classify and rank all rear imaging lenses so Main (1x) is always prioritized over ultrawide/macro
+-  const refreshDevices = useCallback(async (currentTrack?: MediaStreamTrack | null): Promise<LensEntry[]> => {
++  const refreshDevices = useCallback(async (currentTrack: MediaStreamTrack | null, signal: AbortSignal): Promise<LensEntry[]> => {
+     if (!navigator.mediaDevices?.enumerateDevices) return [];
+     try {
+       const devices = await navigator.mediaDevices.enumerateDevices();
++      if (signal.aborted) return [];
+       const videos = devices.filter((d) => d.kind === 'videoinput');
+       const backCandidates = videos.filter((d) => {
+         const l = d.label.toLowerCase();
+@@ -364,38 +363,47 @@ export const CameraApp: React.FC = () => {
+     }
+   }, [facing, showToast]);
+ 
++  const isVideoMode = mode === 'VIDEO';
++
+   // Start / restart camera stream
+   const startCamera = useCallback(
+-    async (targetFacing: LensFacing, deviceId: string | null, videoOpt: VideoOption) => {
+-      if (!navigator.mediaDevices?.getUserMedia) {
+-        setCamError('Browser tidak mendukung akses kamera.');
+-        return;
+-      }
+-
+-      stopStream();
++    async (targetFacing: LensFacing, deviceId: string | null, videoOpt: VideoOption, signal: AbortSignal) => {
+       setStreamReady(false);
+       setCamError(null);
+       setTorchOn(false);
+ 
+-      const videoConstraints: MediaTrackConstraints = deviceId
+-        ? {
+-            deviceId: { exact: deviceId },
+-            width: { ideal: mode === 'VIDEO' ? videoOpt.width : 1920 },
+-            height: { ideal: mode === 'VIDEO' ? videoOpt.height : 1440 },
+-            frameRate: { ideal: mode === 'VIDEO' ? videoOpt.fps : 30 },
+-          }
+-        : {
+-            facingMode: { ideal: targetFacing },
+-            width: { ideal: mode === 'VIDEO' ? videoOpt.width : 1920 },
+-            height: { ideal: mode === 'VIDEO' ? videoOpt.height : 1440 },
+-            frameRate: { ideal: mode === 'VIDEO' ? videoOpt.fps : 30 },
+-          };
++      if (!navigator.mediaDevices?.getUserMedia) {
++        setCamError(window.isSecureContext
++          ? 'Browser tidak mendukung akses kamera.'
++          : 'Buka aplikasi melalui HTTPS atau localhost untuk mengakses kamera.');
++        return;
++      }
++
++      const videoConstraints: MediaTrackConstraints = {
++        ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: targetFacing } }),
++        width: { ideal: isVideoMode ? videoOpt.width : 1920 },
++        height: { ideal: isVideoMode ? videoOpt.height : 1440 },
++        frameRate: { ideal: isVideoMode ? videoOpt.fps : 30 },
++      };
+ 
+       try {
+-        const stream = await navigator.mediaDevices.getUserMedia({
+-          video: videoConstraints,
+-          audio: mode === 'VIDEO',
+-        });
++        let stream: MediaStream;
++        let mutedVideo = false;
++        try {
++          stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: isVideoMode });
++        } catch (error) {
++          if (signal.aborted) return;
++          if (!isVideoMode || !(error instanceof DOMException) ||
++            !['NotAllowedError', 'NotFoundError', 'NotReadableError'].includes(error.name)) {
++            throw error;
++          }
++          stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
++          mutedVideo = true;
++        }
++        if (signal.aborted) {
++          stream.getTracks().forEach((track) => track.stop());
++          return;
++        }
+ 
+         streamRef.current = stream;
+         const vTrack = stream.getVideoTracks()[0] ?? null;
+@@ -403,8 +411,9 @@ export const CameraApp: React.FC = () => {
+ 
+         if (videoRef.current) {
+           videoRef.current.srcObject = stream;
+-          await videoRef.current.play().catch(() => {});
++          await videoRef.current.play();
+         }
++        if (signal.aborted) return;
+ 
+         const caps = (vTrack?.getCapabilities?.() ?? {}) as ExtendedTrackCapabilities;
+         const settings = (vTrack?.getSettings?.() ?? {}) as ExtendedTrackSettings;
+@@ -445,9 +454,13 @@ export const CameraApp: React.FC = () => {
+           gyroOk: Boolean(steadyRef.current?.available),
+         }));
+ 
+-        await refreshDevices(vTrack);
++        await refreshDevices(vTrack, signal);
++        if (signal.aborted) return;
+         setStreamReady(true);
++        if (mutedVideo) showToast('Mikrofon tidak tersedia. Video direkam tanpa suara.');
+       } catch (err) {
++        if (signal.aborted) return;
++        stopStream();
+         const msg =
+           err instanceof DOMException && err.name === 'NotAllowedError'
+             ? 'Izin kamera ditolak. Aktifkan izin kamera pada pengaturan browser.'
+@@ -455,17 +468,20 @@ export const CameraApp: React.FC = () => {
+         setCamError(msg);
+       }
+     },
+-    [mode, refreshDevices, stopStream]
++    [isVideoMode, refreshDevices, showToast, stopStream]
+   );
+ 
+   // Sync camera stream when facing, device, or mode video/photo changes
+-  const isVideoMode = mode === 'VIDEO';
+   const currentVideoOpt = vOpts[Math.min(vIdx, vOpts.length - 1)] ?? ALL_VIDEO_OPTIONS[1];
+ 
+   useEffect(() => {
+-    void startCamera(facing, activeDeviceId, currentVideoOpt);
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
+-  }, [facing, activeDeviceId, isVideoMode, currentVideoOpt.label]);
++    const controller = new AbortController();
++    void startCamera(facing, activeDeviceId, currentVideoOpt, controller.signal);
++    return () => {
++      controller.abort();
++      stopStream();
++    };
++  }, [facing, activeDeviceId, currentVideoOpt, cameraRetry, startCamera, stopStream]);
+ 
+   // Keep gyro flag updated in camera info
+   useEffect(() => {
+@@ -607,7 +623,12 @@ export const CameraApp: React.FC = () => {
+       }
+ 
+       const mime = pickVideoMime();
+-      const cStream = canvas.captureStream(24);
++      let cStream: MediaStream;
++      try {
++        cStream = canvas.captureStream(24);
++      } catch {
++        return Promise.resolve(null);
++      }
+       const chunks: Blob[] = [];
+       let rafId = 0;
+       let stopped = false;
+@@ -664,6 +685,7 @@ export const CameraApp: React.FC = () => {
+             ? new MediaRecorder(cStream, { mimeType: mime, videoBitsPerSecond: 4_000_000 })
+             : new MediaRecorder(cStream);
+         } catch {
++          cStream.getTracks().forEach((track) => track.stop());
+           resolve(null);
+           return;
+         }
+@@ -938,21 +960,17 @@ export const CameraApp: React.FC = () => {
+ 
+   // Video recording with optional real-time EIS stabilization & live tone
+   const stopRecording = useCallback(() => {
+-    const rec = recorderRef.current;
+-    if (rec && rec.state !== 'inactive') {
+-      rec.stop();
+-    }
+-    if (recTimerRef.current) {
+-      window.clearInterval(recTimerRef.current);
+-      recTimerRef.current = null;
+-    }
+-    if (recRafRef.current) {
+-      cancelAnimationFrame(recRafRef.current);
+-      recRafRef.current = null;
++    const recorder = recorderRef.current;
++    if (!recorder || recorder.state === 'inactive') return;
++    try {
++      recorder.stop();
++      playRecordTone('stop', soundOn);
++    } catch {
++      disposeRecordingRef.current?.();
++      setRecording(false);
++      showToast('Tidak dapat menyelesaikan perekaman video');
+     }
+-    setRecording(false);
+-    playRecordTone('stop', soundOn);
+-  }, [soundOn]);
++  }, [showToast, soundOn]);
+ 
+   const startRecording = useCallback(() => {
+     const stream = streamRef.current;
+@@ -962,6 +980,11 @@ export const CameraApp: React.FC = () => {
+       return;
+     }
+ 
++    if (recorderRef.current) return;
++    if (typeof MediaRecorder === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
++      showToast('Browser ini tidak mendukung perekaman video');
++      return;
++    }
+     const mime = pickVideoMime();
+     const outW = Math.min(currentVideoOpt.width, video.videoWidth || currentVideoOpt.width);
+     const outH = Math.min(currentVideoOpt.height, video.videoHeight || currentVideoOpt.height);
+@@ -970,7 +993,6 @@ export const CameraApp: React.FC = () => {
+     canvas.width = outW;
+     canvas.height = outH;
+     recCanvasRef.current = canvas;
+-    recStartZoomRef.current = zoomRef.current;
+     recMirrorRef.current = facing === 'user';
+ 
+     const ctx = canvas.getContext('2d');
+@@ -1031,64 +1053,91 @@ export const CameraApp: React.FC = () => {
+       recRafRef.current = requestAnimationFrame(renderLoop);
+     };
+ 
+-    recRafRef.current = requestAnimationFrame(renderLoop);
+-
+-    const canvasStream = canvas.captureStream(currentVideoOpt.fps);
+-    stream.getAudioTracks().forEach((t) => canvasStream.addTrack(t));
+-
+-    recChunksRef.current = [];
+-    const options: MediaRecorderOptions = {
+-      videoBitsPerSecond: currentVideoOpt.mbps * 1_000_000,
++    let canvasTracks: MediaStreamTrack[] = [];
++    let recorder: MediaRecorder | undefined;
++    const chunks: Blob[] = [];
++    const dispose = () => {
++      if (recTimerRef.current !== null) window.clearInterval(recTimerRef.current);
++      if (recRafRef.current !== null) cancelAnimationFrame(recRafRef.current);
++      recTimerRef.current = null;
++      recRafRef.current = null;
++      recCanvasRef.current = null;
++      recorderRef.current = null;
++      disposeRecordingRef.current = null;
++      if (recorder) {
++        recorder.ondataavailable = null;
++        recorder.onstop = null;
++        recorder.onerror = null;
++        if (recorder.state !== 'inactive') {
++          try { recorder.stop(); } catch { /* Already stopping. */ }
++        }
++      }
++      // Audio tracks belong to the camera preview, not to this recording.
++      canvasTracks.forEach((track) => track.stop());
++    };
++    const fail = () => {
++      dispose();
++      setRecording(false);
++      showToast('Perekaman video gagal');
+     };
+-    if (mime) options.mimeType = mime;
+-
+-    let recorder: MediaRecorder;
+     try {
+-      recorder = new MediaRecorder(canvasStream, options);
++      const canvasStream = canvas.captureStream(currentVideoOpt.fps);
++      canvasTracks = canvasStream.getVideoTracks();
++      stream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
++      const options: MediaRecorderOptions = { videoBitsPerSecond: currentVideoOpt.mbps * 1_000_000 };
++      if (mime) options.mimeType = mime;
++      try {
++        recorder = new MediaRecorder(canvasStream, options);
++      } catch {
++        recorder = new MediaRecorder(canvasStream);
++      }
++      const activeRecorder = recorder;
++      const startedAt = performance.now();
++      activeRecorder.ondataavailable = (event) => {
++        if (event.data.size > 0) chunks.push(event.data);
++      };
++      activeRecorder.onerror = fail;
++      activeRecorder.onstop = () => {
++        if (!chunks.length) {
++          fail();
++          return;
++        }
++        dispose();
++        setRecording(false);
++        const actualMime = activeRecorder.mimeType || chunks[0].type || mime || 'video/webm';
++        const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
++        const blob = new Blob(chunks, { type: actualMime });
++        const duration = (performance.now() - startedAt) / 1000;
++        const thumbUrl = makeThumbnailUrl(canvas, 180);
++        const url = URL.createObjectURL(blob);
++        addMediaItem({
++          id: `video_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
++          kind: 'video',
++          url,
++          blob,
++          thumbUrl,
++          name: `VID_${makeStamp()}.${ext}`,
++          mime: actualMime,
++          width: canvas.width,
++          height: canvas.height,
++          createdAt: Date.now(),
++          meta: `${currentVideoOpt.label} · ${formatDuration(duration)}${stabOnRef.current ? ' · EIS' : ''}`,
++        });
++        showToast('Video tersimpan', 1600);
++      };
++      activeRecorder.start(500);
++      recorderRef.current = activeRecorder;
++      disposeRecordingRef.current = dispose;
++      recRafRef.current = requestAnimationFrame(renderLoop);
++      setRecSec(0);
++      setRecording(true);
++      playRecordTone('start', soundOn);
++      recTimerRef.current = window.setInterval(() => {
++        setRecSec(Math.floor((performance.now() - startedAt) / 1000));
++      }, 250);
+     } catch {
+-      recorder = new MediaRecorder(canvasStream);
++      fail();
+     }
+-
+-    recorder.ondataavailable = (e) => {
+-      if (e.data && e.data.size > 0) {
+-        recChunksRef.current.push(e.data);
+-      }
+-    };
+-
+-    recorder.onstop = () => {
+-      const actualMime = recorder.mimeType || mime || 'video/webm';
+-      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
+-      const blob = new Blob(recChunksRef.current, { type: actualMime });
+-      const url = URL.createObjectURL(blob);
+-      const duration = (performance.now() - recStartRef.current) / 1000;
+-      const thumbUrl = makeThumbnailUrl(canvas, 180);
+-
+-      addMediaItem({
+-        id: `video_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+-        kind: 'video',
+-        url,
+-        blob,
+-        thumbUrl,
+-        name: `VID_${makeStamp()}.${ext}`,
+-        mime: actualMime,
+-        width: canvas.width,
+-        height: canvas.height,
+-        createdAt: Date.now(),
+-        meta: `${currentVideoOpt.label} · ${formatDuration(duration)}${stabOnRef.current ? ' · EIS' : ''}`,
+-      });
+-      showToast('Video tersimpan', 1600);
+-    };
+-
+-    recorderRef.current = recorder;
+-    recStartRef.current = performance.now();
+-    setRecSec(0);
+-    setRecording(true);
+-    playRecordTone('start', soundOn);
+-    recorder.start(500);
+-
+-    recTimerRef.current = window.setInterval(() => {
+-      setRecSec(Math.floor((performance.now() - recStartRef.current) / 1000));
+-    }, 250);
+   }, [addMediaItem, currentVideoOpt, facing, hwZoomRange, showToast, soundOn]);
+ 
+   // Trigger shutter (supports countdown timer)
+@@ -1651,7 +1700,7 @@ export const CameraApp: React.FC = () => {
+                 <p className="mt-2 text-[13px] text-white/70">{camError}</p>
+                 <button
+                   type="button"
+-                  onClick={() => void startCamera(facing, activeDeviceId, currentVideoOpt)}
++                  onClick={() => setCameraRetry((n) => n + 1)}
+                   className="cam-glass-active mt-4 h-10 rounded-full px-5 text-[13px] font-bold text-[#FFD60A] cursor-pointer"
+                 >
+                   Coba Lagi
+diff --git a/src/lib/gallery.ts b/src/lib/gallery.ts
+index 1a0718c..47841ce 100644
+--- a/src/lib/gallery.ts
++++ b/src/lib/gallery.ts
+@@ -42,11 +42,13 @@ export function makeThumbnailUrl(source: HTMLCanvasElement | HTMLVideoElement, s
+ 
+ export function pickVideoMime(): string {
+   const candidates = [
+-    'video/mp4;codecs=avc1,mp4a.40.2',
+-    'video/mp4',
+-    'video/webm;codecs=vp9,opus',
++    // Prefer a concrete encoder: some Chromium versions accept generic MP4
++    // but produce an empty clip when they select their own codec.
+     'video/webm;codecs=vp8,opus',
++    'video/webm;codecs=vp9,opus',
++    'video/mp4;codecs=avc1,mp4a.40.2',
+     'video/webm',
++    'video/mp4',
+   ];
+   for (const m of candidates) {
+     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) {
